@@ -1,0 +1,216 @@
+# OEM test parts: weld audit and issue log (V2.0.10)
+
+Audit run 2026-12-18 on the 13 parts in `testdata/oem/` (see its README). App code was **not** changed. This file is the
+input for the fix thread: each issue has the cases that show it, the likely cause in the code, and a proposed fix.
+
+## How it was tested
+- Harness: `test/oem-weld/` (`run.mjs`, `cases.mjs`, `page.js`, `lib.mjs`). It opens the built `dist/weld-visualizer.html`
+  headless, loads each STEP through `openModelFile`, picks edges by geometry (the same chain keys a click would give),
+  picks faces for "Between 2 faces" and "Flat face" by real mouse clicks, builds each weld and measures it.
+- Run: `npm run build` then `node test/oem-weld/run.mjs` (or `... run.mjs 06 11c` for some cases). Screenshots go to `$OUT`
+  (default `/tmp/oem/`), with `CLOSE=0.4` it also takes 4 close-up views per case.
+- **Expected results were written before running** (commit "OEM weld audit: harness and expected results", then a second
+  batch "second-pass cases"). Changes made after the first run were harness fixes, not moved goalposts: tack counts need
+  `placement: 'spaced'` (as in the UI), the 01i face click first hit the gusset instead of the base, case 02c was
+  re-scoped to the real UI path (see issue 4) and 02c2 added, and the "spike" metric now measures distance to the weld line
+  instead of to its vertices.
+- Pass rules per weld (unless an error was the expected result): no error, a bead, no NaN, no bead point more than 2.5 legs
+  from the weld line, under 2% of bead points deep inside metal, no open bead edges away from the metal (a bead is an open
+  shell where it touches metal, by design; open edges in the air are visible holes), piece count and length as expected.
+- 82 welds on 13 parts: fillet (equal/unequal legs, 5–10 mm), stitch (pitch; patterns ends/centered/from start; by degrees,
+  even, start angle, reversed), tack (spaced, both ends on loops), plug, groove (cap, stitched), flip, tangent runs, all-round
+  loops, start/end offsets, fixed length, Flat-face stop, Between 2 faces.
+
+**Result: 52 of 82 as expected.** Saddles (04, 05), coped tube and bar (12), lugs on the pipe (11a/b/e), S-curve wall with tangent
+run (09), stitch/tack patterns, offsets and degree spacing all behave. The failures group into the issues below.
+
+![issue screenshots](oem-weld/issue-shots.png)
+Top row: 01b top view (bead ends at the gusset, 2 mm air gap to the channel) · 01b side · 02c tacks stacked at the seam ·
+07b fillet on a mitre. Bottom row: 07d pleated corner fan · 09e plug filling through the tab · 11c saw-tooth root across the
+flange ID gap · 01d bead running past the base edge into the air.
+
+## Issues, highest impact first
+
+### 1. HIGH – Gaps are not bridged: the bead floats off the mating part
+Cases: 01b, 01c, 01d (2–3 mm gusset gaps), 06a/b/c (1.5 mm radial gap, pipe through plate), 07a/07c (2 mm mitre root gap,
+groove), 08b (0.5–3.5 mm tapered rib gap), 08e (2 mm flat-bar gap), 11c/11d/11f (1.5 mm flange ID gap), 13b (1.5 mm divider gap).
+What happens: the toe on the mating part lies on the extension of the clicked part's face, i.e. hanging in the air at the gap
+distance (01b: toe at y=54.3, channel face at y=52.3). On round joints the fallback shows as a saw-tooth root edge (11c, 06a).
+Cause: `buildSweep` → `profile0` (engine.js ~line 976): the mating-side `walkSurface` only starts if the mate surface is within
+`0.2 * maxLeg` of the root (1.2 mm for a 6 mm leg). Past that `wB` is null and the section falls back to the old ring builder.
+Proposed fix:
+- Start the mate-side walk from the nearest point of the mate slice graph `gB` in the bead's opening direction, allowed up to
+  about one leg (or a fixed cap like 6 mm); keep the root point on the clicked part.
+- Let `hullRing` include a root bridge (clicked-part root → mate landing point) so the bead closes across the gap.
+- Show the gap in the blue info text ("gap 2.0 mm") and, as AWS D1.1 does for gaps over 1/16", optionally grow the leg by the gap.
+  Gap larger than the leg → clear message instead of a bead.
+- Test: 01b toe on the channel face (y ≤ 52.4), 0 open edges away from metal; 11c smooth root, no saw teeth.
+
+### 2. HIGH – "Between 2 faces" rejects curved faces, so flare-bevel and flare-V welds can't be made
+Cases: 03b/03c (3" pipe lying on plate), 10b (V-angle bend on plate), 10d (channel outer bend on plate), 10e (round bar to round
+bar), 10f (round bar to plate). All give "These faces point opposite ways (stacked)". 03a and 10a confirm there is no edge to
+click along a tangent contact, so this is the only route.
+Cause: `faceFaceChain` (facepair.js) classifies the pair by the area-averaged normal of each face. A cylinder or bend face has
+no meaningful average normal.
+Proposed fix: when either face is curved, find the seam as the line of closest approach: slice both faces perpendicular to the
+common direction (cylinder/bend axis = the direction the face normals don't vary along), take the closest pair of points per
+slice, keep the run where the distance ≤ gap tolerance, and use the local triangle normals there as `nL`/`nR`. The section
+sweep then builds the flare bead in the groove; Flip picks the other side (top/bottom for two bars).
+Test: 03b length 350, 10b/10d/10e/10f length 300, bead in the flare groove.
+
+### 3. HIGH – Weld continues past the end of the mating part (into the air)
+Case 01d: gusset bottom edge overhangs the base edge by 7.3 mm; weld is 130 mm instead of 115.4 and the bead hangs past the base.
+Cause: `buildWeld` only refuses an edge when it is more than 98% free (`free > 0.98 * ch.length`); partly free stretches are
+still welded.
+Proposed fix: keep the per-segment "mated" result from that loop and cut the weld intervals to the mated stretches (small
+tolerance), and say so ("trimmed 14.6 mm where nothing is welded"). Applies to stitch/tack placement too.
+
+### 4. MEDIUM – Tacks pile up at the seam on a closed loop after using Degrees spacing
+Case 02c: stitch with "Degrees (round)" on the pipe, then switch the type to Tack. `setWeldType` keeps `angular: true`, the tack
+panel has no Degrees toggle, and the closed-loop spreading in `buildWeld` is skipped because of `!p.angular`. Result: the two
+"Both ends" tacks land on top of each other (one 24 mm blob, 23 non-manifold edges). 02c2 (fresh tack, spaced) is fine.
+Proposed fix: in the closed-loop rule use `!(p.angular && stitchy)`; or drop `angular` from the kept keys when switching to tack;
+or give tacks a Degrees option too (useful on pipe: "4 tacks at 90°").
+
+### 5. MEDIUM – Fillet on a butt / mitre seam makes a jagged bead with no warning
+Case 07b: 2x2 HSS mitre, fillet on the mitre edge loop: spiky, folded ends (screenshot). Shop expectation: a clear message to use
+Groove, the way "Between 2 faces" already switches a flat-to-flat seam to groove.
+Proposed fix: detect a butt seam (the two faces at the edge nearly parallel, mate across a gap) and either switch to groove or
+error "This is a butt joint – use Groove". The reverse (groove on a T-joint, case 12f) is accepted silently: low priority warning.
+
+### 6. MEDIUM – Pleated "fan" at small-radius corners
+Cases 07d, 07e (brace outline with R4.8–9.5 corners on a flat tube face): accordion-like pleats at each rounded corner, and the
+stitch count came out 5 instead of 3–4 (stitches split at corners).
+Cause: the corner-wrap fans in `buildSweep` fire on tangent arc segments, not only on sharp corners, and the fan triangles overlap.
+Proposed fix: only use fans where consecutive segments turn sharply (no tangent continuity, e.g. > 20°); on tangent arcs sweep the
+sections normally (densify the arc if needed).
+
+### 7. MEDIUM – Plug/slot weld in a tab-and-slot joint fills through the tab
+Case 09e: slot with a tab through it, plug weld from the underside: the plug fills the whole slot volume including the tab,
+and the info says "Ø32.7" for a 31 x 10.5 slot.
+Proposed fix: in the plug builder skip fill where another part is inside the hole (`ctx.isInside` per column) so only the
+clearance is filled flush + crown; label slots "slot 31 x 10.5". Possible feature: a "Tab & slot" mode (fill clearance, or
+fillet the tab sides).
+
+### 8. MEDIUM – Open relieved corners on formed parts can't be closed
+Cases 13d, 13e (10ga tray, open corner ~4–6 mm): picking the two outer corner edges gives "Nothing is welded to this edge"; Between
+2 faces on the two end faces makes a 3.3 mm line (the sheet thickness) instead of the 55 mm corner.
+Proposed fix: a corner-closure seam: two edges that run parallel within ~2 x thickness (same part allowed) → virtual seam midway,
+groove/outside-corner bead that touches both edges. In `faceFaceChain`, for perpendicular faces that don't intersect, use the line
+where the two planes meet, clipped to the span both faces cover along it, if it is within the gap tolerance of both faces.
+
+### 9. MEDIUM – Flip side on a one-sided edge: "Weld too short to build"
+Case 01h: gusset bottom edge (only one open side), unequal legs 8 x 5, Flip → no bead and a misleading message.
+Proposed fix: when the flipped side is buried, say "Only one side of this edge is open – Flip has nothing to flip to" and keep the
+bead; for unequal legs, Flip could swap which part gets leg 1.
+
+### 10. LOW – Pipe-to-base fillet 8: a little of the bead is buried in the metal
+Case 02a: 2.2% of bead points are more than 2.4 mm inside metal (threshold 2%). Probably at the loop start/end seam; check visually.
+
+### 11. LOW – Beads are open shells
+By design the bead has no faces where it touches metal, so STEP/STL/3MF exports are surface bodies, not solids. Ask JT whether
+SolidWorks needs solid weld bodies (close the root face on export).
+
+## Paused issue carried over: bend-fillet weld end (from CLAUDE.md, "PAUSED (JT, 2026-12-18)")
+Still open in V2.0.10 on JT's real bracket:
+1. **Top end looks open.** Evidence from this audit: every normal bead end is capped (0 open edges in the air on all 40+ no-gap
+   beads, including stitches and tacks), so the hole is specific to plane-clipped / run-out ends. Case 01i (Flat face stop through
+   a 15 mm corner clip, length 60 as expected) shows open edges along the run-out where the gusset metal is missing, and two at
+   the top end. Proposed fix: cap every end after `MeshBuilder.clip` and after the run-out, check cap winding/normals, and add a
+   test that counts open edges away from metal (the harness metric `openOffMetal`).
+2. **Bottom end not cut to the bend radius.** `START_PLANE=1 OUT=/tmp/ node test/bend-wall.mjs`: 377 of 898 low bead vertices are
+   inside the bend metal; the ray clamp (`runOutHits`) doesn't cut the end to the arc. Proposed fix (from CLAUDE.md): clip the
+   run-out triangles against the part (subdivide, drop triangles inside metal with `ctx.isInside`, project cut vertices onto the
+   surface), or build the end from a dense grid of columns ray-cast onto the metal. Target: JT's SolidWorks block, a straight
+   fillet prism cut by the inner bend radius (not following the bend).
+
+## Suggested fix order for the fix thread
+1 (gaps) and 3 (past the mate) share the "mated / mate distance" logic in `buildWeld`/`buildSweep`. 2 and 8 are both in
+`facepair.js`. 4, 5, 9 are small. 6 and 7 are builder-local. Re-run `node test/oem-weld/run.mjs` after each and update the
+expected results here if a case's expectation changes.
+
+## All cases (final run)
+| Case | Weld | Result | Measured | What went wrong |
+|---|---|---|---|---|
+| 01a | Gusset (2 mm gap to channel) both bottom edges to base, fillet 6 | ok | 111.4 mm, 2 pc |  |
+| 01b | Same gusset to channel across a 2 mm gap, fillet 6, both sides | **FAIL** | 90 mm, 2 pc | bead has 38 open edges away from the metal (visible hole) |
+| 01c | Same edges, stitch 12 long @ 30 pitch | **FAIL** | 48 mm, 4 pc | bead has 28 open edges away from the metal (visible hole) |
+| 01d | Gusset 3 mm off the base, long bottom edges (overhang the base edge), fillet 8 | **FAIL** | 130 mm, 2 pc | bead has 46 open edges away from the metal (visible hole); length 130, expected 115.4 |
+| 01e | Raised gusset to channel, tack x3 per edge | ok | 72 mm, 6 pc |  |
+| 01f | Channel outside toes to base (both flanges), stitch 50 @ 150 | ok | 300 mm, 6 pc |  |
+| 01g | Gusset (3 mm gap) bottom edges, unequal legs 8 x 5 | ok | 115.4 mm, 2 pc |  |
+| 01h | Same as 01g with Flip side | **FAIL** | 0 mm, undefined pc | error: Weld too short to build; no bead |
+| 01i | Gusset vertical edge to channel, end at base top (Flat face) through the 15 mm corner clip | **FAIL** | 60 mm, 1 pc | spike 16.2 mm (2.69 legs) from the weld line; bead has 26 open edges away from the metal (visible hole) |
+| 01j | 01a with ripple and round ends | ok | 111.4 mm, 2 pc |  |
+| 02a | 4" pipe OD to base, fillet 8 all around | **FAIL** | 358.8 mm, 1 pc | 2.2% of bead deep inside metal |
+| 02b | Pipe OD, 4 stitches by degrees (even), 40 long | ok | 160 mm, 4 pc |  |
+| 02c | Pipe OD, tack after switching from a Degrees stitch (angular flag carried over), Both ends | **FAIL** | 24 mm, 1 pc | 23 non-manifold edges; pieces 1, expected 2-6 |
+| 02c2 | Pipe OD, 6 tacks evenly spaced | ok | 72 mm, 6 pc |  |
+| 02d | Gusset 1 to pipe, both sides, fillet 6 | ok | 220.4 mm, 2 pc |  |
+| 02e | Gusset 1 to base, both sides + wrap the outer end | ok | 128.4 mm, 1 pc |  |
+| 02f | Pipe ID to base (inside the pipe), fillet 6 | ok | 321 mm, 1 pc |  |
+| 02g | All 4 gussets to pipe, stitch 25 @ 60 | ok | 400 mm, 16 pc |  |
+| 03a | Pipe to plate: clickable edge along the tangent line? | ok | null mm, undefined pc |  |
+| 03b | Pipe to plate via Between 2 faces (pipe OD + plate top), flare-bevel fillet 6 | **FAIL** | null mm, undefined pc | no bead; face pair made no weld line |
+| 03c | 03b with Flip side (other side of the pipe) | **FAIL** | null mm, undefined pc | no bead; face pair made no weld line |
+| 03d | Recessed disc to pipe ID (0.5 mm gap), fillet 5 | ok | 241.4 mm, 1 pc |  |
+| 03e | Disc, 4 stitches by degrees, 30 long | ok | 120 mm, 4 pc |  |
+| 04a | 2" branch saddle, fillet 6 | ok | 193.1 mm, 1 pc |  |
+| 04b | 1-1/2" eccentric branch saddle, fillet 6 | ok | 166.4 mm, 1 pc |  |
+| 04c | 1" branch flush with header side (joint angle goes to 0), fillet 5 | ok | 155.5 mm, 1 pc |  |
+| 04d | 2" branch, 3 stitches by degrees, 30 long | ok | 90 mm, 3 pc |  |
+| 04e | Eccentric branch, 4 tacks | ok | 48 mm, 4 pc |  |
+| 04f | 2" branch, big fillet 10 | ok | 193.1 mm, 1 pc |  |
+| 05a | 2" lateral at 45 deg, fillet 6 | ok | 238.4 mm, 1 pc |  |
+| 05b | Lateral, 4 stitches by degrees, 30 long | ok | 120 mm, 4 pc |  |
+| 05c | Lateral, fillet 10 | ok | 238.4 mm, 1 pc |  |
+| 05d | Lateral, 6 tacks | ok | 72 mm, 6 pc |  |
+| 06a | Top hole edge to pipe (1.5 gap, 30 deg), fillet 6 | **FAIL** | 257.4 mm, 1 pc | bead has 126 open edges away from the metal (visible hole) |
+| 06b | Both sides (top + bottom hole edge) in one weld | **FAIL** | 514.8 mm, 2 pc | bead has 252 open edges away from the metal (visible hole) |
+| 06c | Top, 6 stitches by degrees, 25 long | **FAIL** | 150 mm, 6 pc | bead has 88 open edges away from the metal (visible hole) |
+| 06d | Top, unequal legs 8 (plate) x 5 | ok | 257.4 mm, 1 pc |  |
+| 07a | Mitre seam, groove cap all around (tangent run of tube A outer cut edge) | **FAIL** | 226 mm, 1 pc | bead has 56 open edges away from the metal (visible hole) |
+| 07b | Mitre seam with a fillet (wrong type for a butt joint) | **FAIL** | 226 mm, 1 pc | expected an error/refusal, got a bead |
+| 07c | Groove with stitch 20 @ 50 on the mitre | **FAIL** | 100 mm, 5 pc | bead has 40 open edges away from the metal (visible hole) |
+| 07d | Brace end to tube A side, all around (tangent run), fillet 6 | **FAIL** | 208.7 mm, 1 pc | bead has 153 open edges away from the metal (visible hole) |
+| 07e | Brace to tube B all around, stitch 20 @ 40 | **FAIL** | 100 mm, 5 pc | bead has 87 open edges away from the metal (visible hole); pieces 5, expected 3-4 |
+| 08a | Rib 1 both arc edges to R400 shell, fillet 6 | ok | 1418.1 mm, 2 pc |  |
+| 08b | Rib 3 with 0.5-3.5 mm tapered gap, fillet 6 | **FAIL** | 1425.1 mm, 2 pc | bead has 439 open edges away from the metal (visible hole) |
+| 08c | Rib 2 one side, stitch 50 @ 150 | ok | 250 mm, 5 pc |  |
+| 08d | Flat bar a to shell, both sides, fillet 6 | ok | 373 mm, 2 pc |  |
+| 08e | Flat bar a ends to ribs across 2 mm gap, fillet 5 | **FAIL** | 240.1 mm, 4 pc | bead has 101 open edges away from the metal (visible hole) |
+| 08f | Flat bar b to shell, 3 tacks per side | ok | 72 mm, 6 pc |  |
+| 09a | S-wall one side, click one arc + Tangent edges | ok | 628 mm, 1 pc |  |
+| 09b | S-wall both sides | ok | 1256 mm, 2 pc |  |
+| 09c | S-wall one side, stitch 40 @ 120 | ok | 240 mm, 6 pc |  |
+| 09d | Tab plate to base top, end segments both faces | ok | 79 mm, 2 pc |  |
+| 09e | Plug/slot weld in a slot with the tab through it (underside) | ok | 83 mm, 1 pc |  |
+| 10a | V-angle bend on base: any clickable edge along the bend? | ok | null mm, undefined pc |  |
+| 10b | V-angle outer bend to base via Between 2 faces, flare-bevel fillet 5 | **FAIL** | null mm, undefined pc | no bead; face pair made no weld line |
+| 10c | Channel flange tip to base, fillet 5 | ok | 300 mm, 1 pc |  |
+| 10d | Channel outer bend to base via Between 2 faces (flare-bevel) | **FAIL** | null mm, undefined pc | no bead; face pair made no weld line |
+| 10e | Round bar to round bar (flare-V on top) via Between 2 faces | **FAIL** | null mm, undefined pc | no bead; face pair made no weld line |
+| 10f | Round bar to base (flare-bevel) via Between 2 faces | **FAIL** | null mm, undefined pc | no bead; face pair made no weld line |
+| 11a | Lug across the pipe axis, all around (saddle edges + ends), fillet 8 | ok | 317.8 mm, 1 pc |  |
+| 11b | Lug along the axis, both long sides, stitch 30 @ 90 | ok | 120 mm, 4 pc |  |
+| 11c | Flange back side to pipe (1.5 ID gap), fillet 8 | **FAIL** | 537.7 mm, 1 pc | bead has 165 open edges away from the metal (visible hole) |
+| 11d | Flange front (pipe 6 mm proud), 8 stitches by degrees, 40 long | **FAIL** | 320 mm, 8 pc | bead has 144 open edges away from the metal (visible hole) |
+| 11e | Lug along all around, fillet 10 | ok | 291 mm, 1 pc |  |
+| 12a | Coped 2x2 HSS to 3" pipe, all around (tangent run), fillet 6 | ok | 192 mm, 1 pc |  |
+| 12b | Round-bar brace saddle to pipe, fillet 5 | ok | 89.2 mm, 1 pc |  |
+| 12c | Round-bar brace to tube top, fillet 5 | ok | 111.6 mm, 1 pc |  |
+| 12d | Coped HSS, stitch 20 @ 50 | ok | 80 mm, 4 pc |  |
+| 13a | Divider bottom to tray floor, both sides, fillet 5 | ok | 355.2 mm, 2 pc |  |
+| 13b | Divider ends to tray end walls across 1.5 gap, fillet 5 | **FAIL** | 121.2 mm, 4 pc | bead has 60 open edges away from the metal (visible hole) |
+| 13c | Divider bottom, stitch 30 @ 80 | ok | 180 mm, 6 pc |  |
+| 13d | Close an open relieved corner: click the two outer corner edges | **FAIL** | 0 mm, undefined pc | error: Nothing is welded to this edge – pick an edge where two parts meet (or use ▱ Between 2 faces); no bead |
+| 13e | Close the open corner via Between 2 faces (side-wall end face + end-wall end face) | **FAIL** | 3.3 mm, 1 pc | bead has 3 open edges away from the metal (visible hole); length 3.3, expected 55.0 |
+| 01k | Channel toes, stitch 50 @ 150 pattern Centered | ok | 200 mm, 4 pc |  |
+| 01l | Channel toes, stitch 50 @ 150 pattern From start | ok | 200 mm, 4 pc |  |
+| 01m | Gusset bottom edges, start offset 10 + end offset 10 | ok | 71.4 mm, 2 pc |  |
+| 05e | Lateral, fixed length 100 (closed loop) | ok | 100 mm, 1 pc |  |
+| 04g | 2" branch, 4 stitches by degrees, start angle 45, reversed | ok | 100 mm, 4 pc |  |
+| 08g | Rib 1 arc, start/end offsets 20 | ok | 669 mm, 1 pc |  |
+| 11f | Flange front, stitch 40 @ 120 by pitch on the closed loop | **FAIL** | 160 mm, 4 pc | bead has 72 open edges away from the metal (visible hole) |
+| 12e | Bar saddle to pipe, tack Both ends on a closed loop | ok | 48 mm, 4 pc |  |
+| 12f | Coped HSS all around, groove type (wrong type for a T-joint) | **FAIL** | 192 mm, 1 pc | expected an error/refusal, got a bead |
