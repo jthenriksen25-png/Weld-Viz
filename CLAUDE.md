@@ -185,6 +185,20 @@ From `docs/oem-weld-issues.md` (82-weld audit on `testdata/oem/`). Harness: `npm
 - `hitFace` does a linear triangle scan per hover; may need caching on very large parts.
 - Bead end flush to the picked plane (optional).
 
+## Stress cycles (model new test parts, weld them, fix) – rules
+Menu and coverage log: **`docs/stress-cycle-catalog.md`** (A = real design flaws, B = real weld-shop features/symbols, C = coverage log).
+Each cycle (~10 new parts in a new `testdata/<cycle-name>/` folder, cases added to the harness) must:
+1. Pick **mostly uncovered** catalog items (at least 2/3 of the targeted items marked uncovered or partial in section C). Repeating a
+   covered item only counts if it is a clearly harder variant (e.g. tapered instead of uniform gap, skewed instead of square).
+2. **Invent at least 3 new items** beyond the catalog (a flaw or weld feature seen in real shops/customer CAD that isn't listed),
+   add them to sections A/B with the next free ID, and test them.
+3. **Model flaws realistically**: the way they arrive in a real STEP (kerf taper, springback angle, mismatched radii, off-grid
+   rotation, faceted arcs, overlapping bodies), at realistic magnitudes – not exaggerated toy geometry.
+4. Write expected results before running (as in `docs/oem-weld-issues.md`). For features the app doesn't support yet, expect a clear
+   message, and log the missing feature.
+5. **Update section C** (coverage per ID, plus a row in the cycle history) in the same PR as the parts.
+6. Never use or replicate customer files; every part is an original generic design.
+
 ## Standing rule (JT, confirmed on V2.0.11)
 When a flat face is picked as weld start/end, the weld continues straight, tangent to the selected edge, to that face, and stops at
 any body it runs into (never passes through metal). Keep this behavior; make other fixes consistent with it.
