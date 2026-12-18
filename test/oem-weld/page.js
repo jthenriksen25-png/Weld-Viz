@@ -34,6 +34,9 @@ T.build = () => {
   for (let i = 0; i < pa.length; i++) if (!isFinite(pa[i])) nan++;
   // weld root points
   const root = []; for (const k of w.chainKeys) root.push(...pts(S.chainsByKey.get(k)));
+  // a weld stopped at a picked flat face runs straight on past the edge end (run-out): measure from the extended line
+  const runOut = (w.params.startPlane || w.params.endPlane) ? 40 : 0;
+  const ptsX = (ch) => { const P = pts(ch); if (!runOut || ch.closed || P.length < 2) return P; const ext = (a, b) => { const d = [a[0]-b[0], a[1]-b[1], a[2]-b[2]], l = Math.hypot(...d) || 1; return [a[0]+d[0]/l*runOut, a[1]+d[1]/l*runOut, a[2]+d[2]/l*runOut]; }; return [ext(P[0], P[1]), ...P, ext(P[P.length-1], P[P.length-2])]; };
   const ctx = c.weldCtx(); const maxLeg = Math.max((w.stats && w.stats.legMax) || 0, w.params.leg1 || 0, w.params.equal ? 0 : (w.params.leg2 || 0), w.params.width || 0, 3);
   let spike = 0, deep = 0, far = 0; const step = Math.max(1, Math.floor(nV / 4000));
   const used = new Uint8Array(nV); if (idx) for (const i of idx) used[i] = 1; else used.fill(1);
@@ -42,7 +45,7 @@ T.build = () => {
     const p = [pa[3*i], pa[3*i+1], pa[3*i+2]];
     let d = 1e9; for (const q of root) { const e = Math.hypot(p[0]-q[0], p[1]-q[1], p[2]-q[2]); if (e < d) d = e; }
     // distance to the polyline is <= distance to its points; root polylines are dense enough at curves, coarse on lines -> use segment distance
-    if (d > 1.0 * maxLeg) { let ds = 1e9; for (const k of w.chainKeys) { const P = pts(S.chainsByKey.get(k)); const cl = S.chainsByKey.get(k).closed; for (let j = 0; j + 1 < P.length + (cl ? 1 : 0); j++) { const A = P[j], B = P[(j+1) % P.length]; const ab = [B[0]-A[0], B[1]-A[1], B[2]-A[2]], ap = [p[0]-A[0], p[1]-A[1], p[2]-A[2]]; const l2 = ab[0]**2+ab[1]**2+ab[2]**2 || 1; const u = Math.max(0, Math.min(1, (ap[0]*ab[0]+ap[1]*ab[1]+ap[2]*ab[2]) / l2)); const e = Math.hypot(ap[0]-u*ab[0], ap[1]-u*ab[1], ap[2]-u*ab[2]); if (e < ds) ds = e; } } d = ds; }
+    if (d > 1.0 * maxLeg) { let ds = 1e9; for (const k of w.chainKeys) { const P = ptsX(S.chainsByKey.get(k)); const cl = S.chainsByKey.get(k).closed; for (let j = 0; j + 1 < P.length + (cl ? 1 : 0); j++) { const A = P[j], B = P[(j+1) % P.length]; const ab = [B[0]-A[0], B[1]-A[1], B[2]-A[2]], ap = [p[0]-A[0], p[1]-A[1], p[2]-A[2]]; const l2 = ab[0]**2+ab[1]**2+ab[2]**2 || 1; const u = Math.max(0, Math.min(1, (ap[0]*ab[0]+ap[1]*ab[1]+ap[2]*ab[2]) / l2)); const e = Math.hypot(ap[0]-u*ab[0], ap[1]-u*ab[1], ap[2]-u*ab[2]); if (e < ds) ds = e; } } d = ds; }
     if (d > spike) spike = d; if (d > 2.5 * maxLeg) far++;
     const V3 = V().set(...p);
     if (ctx.isInside(V3)) { let sd = 1e9; for (let pi = 0; pi < S.parts.length; pi++) sd = Math.min(sd, T.distTo(pi, p)); if (sd > 0.3 * maxLeg) deep++; }

@@ -1015,7 +1015,15 @@ export function rebuildWeld(w) {
   const chains = w.chainKeys.map((k) => S.chainsByKey.get(k)).filter(Boolean);
   if (!chains.length) { w.stats = null; w.errors = []; w.rawDims = []; updateWeldDims(w); requestRender(); return; }
   let res;
-  try { res = buildWeld(w, chains, weldCtx()); }
+  try {
+    res = buildWeld(w, chains, weldCtx());
+    // Flip on an edge with only one open side (the other is buried): keep the bead where it can go, swap the legs instead
+    if (w.flip && !res.geometry && res.errors.includes('Weld too short to build')) {
+      const p = w.params, t = { ...w, flip: false, sides: {}, params: p.equal ? p : { ...p, leg1: p.leg2, leg2: p.leg1 } };
+      const r2 = buildWeld(t, chains, weldCtx());
+      if (r2.geometry) { res = r2; res.stats.note = p.equal ? 'Only one side of this edge is open – Flip has nothing to flip to' : 'Only one side of this edge is open – Flip swapped the legs'; }
+    }
+  }
   catch (err) { console.error(err); w.errors = ['Weld generation failed: ' + err.message]; w.stats = null; w.rawDims = []; updateWeldDims(w); return; }
   w.stats = res.stats; w.errors = [...new Set(res.errors)]; w.rawDims = res.dims;
   if (res.geometry) {

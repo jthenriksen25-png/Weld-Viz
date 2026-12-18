@@ -381,7 +381,7 @@ function renderEditor() {
 function editorStats() {
   const e = S.editing; if (!e) return;
   const w = e.weld, st = w.stats, el = $('#estats'), er = $('#emsg');
-  if (el) el.textContent = st && w.chainKeys.length ? `${core.weldSummary(w)} · ${st.count} bead(s) · ${fmt(st.totalLen)} total` + (st.gap ? ` · root gap ${fmt(st.gap)} bridged` : '') + (st.trimmed ? ` · stops ${fmt(st.trimmed)} short where nothing is against the edge` : '') : 'Nothing selected yet';
+  if (el) el.textContent = st && w.chainKeys.length ? `${core.weldSummary(w)} · ${st.count} bead(s) · ${fmt(st.totalLen)} total` + (st.gap ? ` · root gap ${fmt(st.gap)} bridged` : '') + (st.trimmed ? ` · stops ${fmt(st.trimmed)} short where nothing is against the edge` : '') + (st.note ? ` · ${st.note}` : '') : 'Nothing selected yet';
   if (er) er.textContent = w.errors.join(' · ');
   const pi = $('#plugInfo'); if (pi && st?.info) pi.textContent = `${st.info} · depth ${fmt(st.depth ?? 0)}`;
 }

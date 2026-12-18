@@ -930,7 +930,8 @@ function buildSweep(ch, a, b, ctx, P) {
     }
     const i = segAt(Math.min(s, L));
     const f = info[i].f;
-    return { R: f.p0.clone().addScaledVector(f.t, Math.min(s, L) - ch.cum[i]), m: f.t.clone(), seg: i, wrap: 0 };
+    // root from the chain itself: a run-out segment shares its neighbour's frame (info), not its start point
+    return { R: new V(ch.pts[3 * i], ch.pts[3 * i + 1], ch.pts[3 * i + 2]).addScaledVector(f.t, Math.min(s, L) - ch.cum[i]), m: f.t.clone(), seg: i, wrap: 0 };
   };
   const tolQ = Math.max(1e-6, (ctx.diag || 100) * 1e-6);
   const rad = 1.6 * maxLeg + 1;
@@ -1314,7 +1315,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
       if (!intervals.length) { errors.push('No weld fits at that angle'); continue; }
     }
     // closed loops (all-round): tacks and stitches go evenly round the loop instead of bunching at the seam
-    if (ch.closed && s0 < 1e-6 && s1 > L - 1e-6 && !p.angular && (type === 'tack' || (type === 'stitch' || (type === 'groove' && p.stitch)) && p.pattern !== 'start')) {
+    if (ch.closed && s0 < 1e-6 && s1 > L - 1e-6 && !(p.angular && (type === 'stitch' || (type === 'groove' && p.stitch))) && (type === 'tack' || (type === 'stitch' || (type === 'groove' && p.stitch)) && p.pattern !== 'start')) {
       const a0 = Math.min(type === 'tack' ? p.tackLen : p.stitchLen || 40, L);
       const n = type === 'tack' ? (p.placement === 'mid' || p.placement === 'start' || p.placement === 'end' ? 1 : Math.max(2, Math.round(p.placement === 'spaced' ? p.count || 4 : 4)))
         : Math.max(1, Math.round(L / Math.max(p.pitch || 100, a0 + 1e-3)));
@@ -1387,7 +1388,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
         // beyond the real edge (straight run-out to a picked flat) the bead is a straight extrusion of the last real section,
         // cut by the metal it runs into (bend radius) - like a CAD weld body extruded to a face and trimmed by the part
         const realLo = ch.ext0 || 0, realHi = L - (ch.ext1 || 0);
-        const runLo = aa < realLo - 1e-6 && b > realLo + 1e-6 ? realLo - aa : 0, runHi = bb > realHi + 1e-6 && a < realHi - 1e-6 ? bb - realHi : 0;
+        const runLo = !ch.closed && aa < realLo - 1e-6 && b > realLo + 1e-6 ? realLo - aa : 0, runHi = !ch.closed && bb > realHi + 1e-6 && a < realHi - 1e-6 ? bb - realHi : 0; // a stitch wrapping past the seam of a loop is not a run-out
         const { rings, fallbacks, gap } = buildSweep(ch, runLo ? realLo : aa, runHi ? realHi : bb, ctx, { info, legA, legB, maxLeg: Math.max(legA, legB), conv: p.convex, ripAmp, ripPeriod, maxStep, fullLoop, roundEnds: p.ends === 'round', planes: null });
         if (gap > 0.25) stats.gap = Math.max(stats.gap || 0, gap);
         stats.fallbacks = (stats.fallbacks || 0) + fallbacks; stats.rings = (stats.rings || 0) + rings.length;
