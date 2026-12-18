@@ -149,6 +149,9 @@ faces running into the metal. (2) Beads are always closed solids in the viewer (
 (`closedSolid`), so an end never looks open/hollow with the parts hidden. Bend tests: bend-wall max depth inside the bend 0.018 mm (tessellation).
 
 ## Known leftovers / ideas
+- **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
+  with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
+  `node test/oem-weld/run.mjs [ids]` after a build. Fix thread should work from that file.
 - Corner wrap verified on the demo only; **test on real customer STEP files** and report failures.
 - Welds with "Keep bead on the metal" off and virtual (between 2 faces) welds still use the older ring builder.
 - Old saved projects may not reattach to edges after chain-splitting changes.
