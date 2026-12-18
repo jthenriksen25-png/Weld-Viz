@@ -1,0 +1,15 @@
+from h import App
+a=App(); a.demo()
+a.cam([140,170,40],[90,15,-80])
+a.pg.click('text=+ Add weld'); a.pg.wait_for_timeout(300)
+a.pg.click('.types button:has-text("Plug")'); a.pg.wait_for_timeout(300)
+a.click3([45+9,20,-62]); print('hole1', a.weld())
+a.click3([45+9,20,-98]); print('hole2', a.weld())
+a.click3([120,20,-73]); print('slot click', a.weld())
+a.shot('u1_plug')
+a.pg.click('text=✓ Done'); a.pg.wait_for_timeout(300)
+# click weld in 3D to edit
+a.click3([45,21,-62]); a.pg.wait_for_timeout(300)
+print('editing after clicking plug:', a.ev("!!__weld.S.editing"))
+a.shot('u1_edit')
+print('\n'.join(a.logs) or 'ok'); a.close()

@@ -1,0 +1,10 @@
+from h import App
+a=App(); a.demo()
+a.pg.click('text=+ Add weld'); a.pg.wait_for_timeout(300)
+a.click3([0,12,150]); print('free base edge', a.weld()); a.shot('u5_free')
+a.pg.click('text=Cancel'); a.pg.wait_for_timeout(200)
+a.pg.select_option('#unitSel','in'); a.pg.wait_for_timeout(300)
+a.pg.click('text=+ Add weld'); a.pg.wait_for_timeout(300)
+a.cam([140,120,200],[30,20,100])
+a.click3([70,12,120]); a.shot('u5_inch')
+print('\n'.join(a.logs) or 'ok'); a.close()

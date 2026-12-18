@@ -1,0 +1,15 @@
+import cadquery as cq
+# Assembly: base plate, upright gusset-ish plate (T-joint), lap plate with plug holes, tube stub
+base = cq.Workplane("XY").box(300, 200, 12, centered=(True, True, False)).edges("|Z").fillet(8)
+upright = cq.Workplane("XY").box(10, 150, 100, centered=(True, True, False)).translate((-60, 0, 12))
+gusset = (cq.Workplane("XZ").polyline([(0,0),(70,0),(0,70)]).close().extrude(4, both=True)).translate((-65, 0, 12))
+lap = cq.Workplane("XY").box(120, 80, 8, centered=(True, True, False)).translate((70, 0, 12)).faces(">Z").workplane().pushPoints([(-30,0),(30,0)]).hole(18)
+tube = cq.Workplane("XY").circle(25).circle(20).extrude(60).translate((70, 0, 20))
+asm = cq.Assembly(name="TestWeldAsm")
+asm.add(base, name="Base", color=cq.Color(0.55,0.58,0.62))
+asm.add(upright, name="Upright", color=cq.Color(0.2,0.45,0.8))
+asm.add(gusset, name="Gusset", color=cq.Color(0.8,0.3,0.25))
+asm.add(lap, name="LapPlate", color=cq.Color(0.3,0.7,0.4))
+asm.add(tube, name="Tube", color=cq.Color(0.9,0.75,0.2))
+asm.save("testdata/test_asm.step")
+print("ok")

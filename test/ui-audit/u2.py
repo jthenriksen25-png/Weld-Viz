@@ -1,0 +1,16 @@
+from h import App
+a=App(); a.demo()
+a.cam([-20,90,-40],[-100,20,-20])
+a.pg.click('text=+ Add weld'); a.pg.wait_for_timeout(300)
+a.pg.click('.types button:has-text("Stitch")'); a.pg.wait_for_timeout(300)
+a.click3([-100,12,0]); print('upright front edge', a.weld())
+a.shot('u2_stitch')
+a.pg.click('text=⇅ Flip side'); a.pg.wait_for_timeout(500); print('flip', a.weld()); a.shot('u2_flip')
+a.pg.click('text=⇅ Flip side'); a.pg.wait_for_timeout(500)
+a.pg.click('text=✓ Done'); a.pg.wait_for_timeout(300)
+# tack on pad plate
+a.cam([40,90,-20],[-40,15,-105])
+a.pg.click('text=+ Add weld'); a.pg.wait_for_timeout(300)
+a.pg.click('.types button:has-text("Tack")'); a.pg.wait_for_timeout(300)
+a.click3([-40,12,-80]); print('tack pad', a.weld()); a.shot('u2_tack')
+print('\n'.join(a.logs) or 'ok'); a.close()

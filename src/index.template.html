@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Weld Visualizer</title>
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<div id="app">
+  <header id="top"></header>
+  <div id="main">
+    <aside id="left"></aside>
+    <section id="view">
+      <canvas id="gl" tabindex="0"></canvas>
+      <div id="labels"></div>
+      <div id="viewtools"></div>
+      <div id="hint"></div>
+      <div id="overlay"></div>
+    </section>
+    <aside id="right" hidden></aside>
+  </div>
+</div>
+<input type="file" id="fileInput" hidden accept=".step,.stp,.stl,.obj,.glb,.gltf">
+<input type="file" id="projInput" hidden accept=".json">
+<script id="wasm" type="text/plain">__WASM_B64__</script>
+<script>__OCCT_GLUE__</script>
+<script>__APP_JS__</script>
+</body>
+</html>

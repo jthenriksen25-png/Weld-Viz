@@ -1,0 +1,13 @@
+from h import App
+a=App(); a.demo()
+a.cam([140,120,200],[30,20,100])
+a.pg.click('text=+ Add weld'); a.pg.wait_for_timeout(300)
+# round tube outer bottom edge, front point (70,12,120)
+a.click3([70,12,120]); print('round tube', a.weld())
+a.shot('s1_round')
+a.pg.click('text=✓ Done'); a.pg.wait_for_timeout(300)
+# square tube: click front straight bottom edge (-20,12,130)
+a.pg.click('text=+ Add weld'); a.pg.wait_for_timeout(300)
+a.click3([-20,12,130]); print('sq tube 1 click', a.weld())
+a.shot('s1_sq1')
+print('\n'.join(a.logs) or 'ok'); a.close()
