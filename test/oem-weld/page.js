@@ -1,0 +1,70 @@
+(() => {
+const V = () => new (__weld.core.camera.position.constructor)();
+const T = {};
+const pts = (ch) => { const a = []; for (let i = 0; i < ch.n; i++) a.push([ch.pts[3*i], ch.pts[3*i+1], ch.pts[3*i+2]]); return a; };
+const tgt = { point: null, distance: 0, faceIndex: 0 };
+T.distTo = (pi, p) => { const P = __weld.S.parts[pi]; tgt.point = V(); const r = P.mesh.geometry.boundsTree.closestPointToPoint(V().set(...p), tgt); return r ? r.distance : 1e9; };
+T.partIdx = (name) => __weld.S.parts.findIndex((p) => p.name === name || p.name.startsWith(name));
+// chains of part a whose every point lies within gap of part b (and passes filter f(point))
+T.touch = (a, b, gap = 1, f = null) => {
+  a = typeof a === 'string' ? T.partIdx(a) : a; b = typeof b === 'string' ? T.partIdx(b) : b;
+  return __weld.S.parts[a].chains.filter((ch) => { const P = pts(ch); return P.every((p) => T.distTo(b, p) <= gap) && (!f || P.every(f)); }).map((c) => c.key);
+};
+T.info = (keys) => keys.map((k) => { const c = __weld.S.chainsByKey.get(k); return { k, L: +c.length.toFixed(1), closed: !!c.closed, p0: c.pts.slice(0, 3).map((v) => +v.toFixed(1)) }; });
+T.chainsNear = (a, p, r) => { a = typeof a === 'string' ? T.partIdx(a) : a; return __weld.S.parts[a].chains.filter((ch) => pts(ch).some((q) => Math.hypot(q[0]-p[0], q[1]-p[1], q[2]-p[2]) < r)).map((c) => c.key); };
+T.clear = () => { const c = __weld.core; for (const w of [...__weld.S.welds]) c.removeWeld(w); __weld.S.editing = null; };
+// build one weld and measure it
+T.start = (type, keys = [], params = {}, opts = {}) => {
+  const c = __weld.core, S = __weld.S;
+  const w = c.newWeld(type); Object.assign(w.params, params); if (opts.flip) w.flip = true; if (opts.reverse) w.reverse = true; if (opts.link === false) w.link = false;
+  w.chainKeys = [...keys]; S.welds.push(w); S.editing = { weld: w, isNew: true };
+  if (opts.tangent) { const m = c.tangentRun(w.chainKeys); w.chainKeys.push(...m); }
+  if (opts.loop) { w.chainKeys = c.loopOf(keys[0]); }
+  return w.chainKeys.length;
+};
+T.weld = (type, keys, params = {}, opts = {}) => { T.start(type, keys, params, opts); return T.build(); };
+T.build = () => {
+  const c = __weld.core, S = __weld.S, w = S.editing.weld, type = w.type;
+  clearTimeout(w._t);
+  const t0 = performance.now(); c.rebuildWeld(w); const ms = performance.now() - t0;
+  const out = { type, keys: w.chainKeys.join(' '), nKeys: w.chainKeys.length, ms: Math.round(ms), err: w.errors, count: w.stats && w.stats.count, len: w.stats && +w.stats.totalLen.toFixed(1), info: w.stats && w.stats.info };
+  if (!w.mesh) { out.mesh = false; return out; }
+  const g = w.mesh.geometry, pa = g.attributes.position.array, idx = g.index ? g.index.array : null;
+  const nV = pa.length / 3; let nan = 0;
+  for (let i = 0; i < pa.length; i++) if (!isFinite(pa[i])) nan++;
+  // weld root points
+  const root = []; for (const k of w.chainKeys) root.push(...pts(S.chainsByKey.get(k)));
+  const ctx = c.weldCtx(); const maxLeg = Math.max(w.params.leg1 || 0, w.params.equal ? 0 : (w.params.leg2 || 0), w.params.width || 0, 3);
+  let spike = 0, deep = 0, far = 0; const step = Math.max(1, Math.floor(nV / 4000));
+  const used = new Uint8Array(nV); if (idx) for (const i of idx) used[i] = 1; else used.fill(1);
+  let sampled = 0;
+  for (let i = 0; i < nV; i += step) { if (!used[i]) continue; sampled++;
+    const p = [pa[3*i], pa[3*i+1], pa[3*i+2]];
+    let d = 1e9; for (const q of root) { const e = Math.hypot(p[0]-q[0], p[1]-q[1], p[2]-q[2]); if (e < d) d = e; }
+    // distance to the polyline is <= distance to its points; root polylines are dense enough at curves, coarse on lines -> use segment distance
+    if (d > 2.5 * maxLeg) { let ds = 1e9; for (const k of w.chainKeys) { const P = pts(S.chainsByKey.get(k)); const cl = S.chainsByKey.get(k).closed; for (let j = 0; j + 1 < P.length + (cl ? 1 : 0); j++) { const A = P[j], B = P[(j+1) % P.length]; const ab = [B[0]-A[0], B[1]-A[1], B[2]-A[2]], ap = [p[0]-A[0], p[1]-A[1], p[2]-A[2]]; const l2 = ab[0]**2+ab[1]**2+ab[2]**2 || 1; const u = Math.max(0, Math.min(1, (ap[0]*ab[0]+ap[1]*ab[1]+ap[2]*ab[2]) / l2)); const e = Math.hypot(ap[0]-u*ab[0], ap[1]-u*ab[1], ap[2]-u*ab[2]); if (e < ds) ds = e; } } d = ds; }
+    if (d > spike) spike = d; if (d > 2.5 * maxLeg) far++;
+    const V3 = V().set(...p);
+    if (ctx.isInside(V3)) { let sd = 1e9; for (let pi = 0; pi < S.parts.length; pi++) sd = Math.min(sd, T.distTo(pi, p)); if (sd > 0.3 * maxLeg) deep++; }
+  }
+  // open (boundary) edges after welding coincident vertices
+  const key = (i) => Math.round(pa[3*i]*1e3) + ',' + Math.round(pa[3*i+1]*1e3) + ',' + Math.round(pa[3*i+2]*1e3);
+  const id = new Map(), vid = new Int32Array(nV); for (let i = 0; i < nV; i++) { const k = key(i); if (!id.has(k)) id.set(k, id.size); vid[i] = id.get(k); }
+  const E = new Map(); const nT = (idx ? idx.length : nV) / 3; let degen = 0;
+  for (let t = 0; t < nT; t++) { const a = vid[idx ? idx[3*t] : 3*t], b = vid[idx ? idx[3*t+1] : 3*t+1], cc = vid[idx ? idx[3*t+2] : 3*t+2]; if (a === b || b === cc || a === cc) { degen++; continue; }
+    for (const [u, v] of [[a, b], [b, cc], [cc, a]]) { const k = u < v ? u + '_' + v : v + '_' + u; E.set(k, (E.get(k) || 0) + 1); } }
+  let open = 0, nonman = 0; for (const n of E.values()) { if (n === 1) open++; else if (n > 2) nonman++; }
+  // connected components (pieces)
+  const par = new Int32Array(id.size).map((_, i) => i); const fd = (x) => { while (par[x] !== x) x = par[x] = par[par[x]]; return x; };
+  for (let t = 0; t < nT; t++) { const a = vid[idx ? idx[3*t] : 3*t], b = vid[idx ? idx[3*t+1] : 3*t+1], cc = vid[idx ? idx[3*t+2] : 3*t+2]; par[fd(a)] = fd(b); par[fd(b)] = fd(cc); }
+  const roots = new Set(); for (let t = 0; t < nT; t++) roots.add(fd(vid[idx ? idx[3*t] : 3*t]));
+  g.computeBoundingBox();
+  Object.assign(out, { mesh: true, tris: nT, nan, spikeMax: +spike.toFixed(1), spikeLegs: +(spike / maxLeg).toFixed(2), farPct: +(100 * far / sampled).toFixed(1), deepInMetalPct: +(100 * deep / sampled).toFixed(1), openEdges: open, nonManifold: nonman, degen, pieces: roots.size,
+    bb: [g.boundingBox.min.toArray().map((v) => +v.toFixed(1)), g.boundingBox.max.toArray().map((v) => +v.toFixed(1))] });
+  return out;
+};
+T.screen = (p) => { const c = __weld.core; const v = c.camera.position.clone().set(p[0], p[1], p[2]).project(c.camera); const r = document.querySelector('#gl').getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; };
+T.look = (p, dir, dist = 250) => { const c = __weld.core; c.camera.position.set(p[0] + dir[0] * dist, p[1] + dir[1] * dist, p[2] + dir[2] * dist); c.controls.target.set(...p); c.controls.update(); c.requestRender(); };
+T.params = () => __weld.S.editing.weld.params;
+window.__T = T;
+})();
