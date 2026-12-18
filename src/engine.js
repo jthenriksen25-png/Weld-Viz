@@ -325,18 +325,46 @@ class MeshBuilder {
       const q = poly.filter((x, k) => x !== poly[(k + 1) % poly.length]);
       for (let k = 1; k + 1 < q.length; k++) this.idx.push(q[0], q[k], q[k + 1]);
     }
-    // close the cut: the bead cross-section lying in the plane becomes an end cap (otherwise the cut end is hollow)
-    const on = new Set();
-    for (let t = from; t < this.idx.length; t++) { const k = this.idx[t]; if (Math.abs(sd(k)) < 1e-5) on.add(k); }
-    if (on.size >= 3) {
-      const ids = [...on], c = new V();
-      for (const k of ids) c.add(new V(P[3 * k], P[3 * k + 1], P[3 * k + 2]));
-      c.multiplyScalar(1 / ids.length);
-      const ref = Math.abs(n.x) < 0.9 ? new V(1, 0, 0) : new V(0, 1, 0), u = new V().crossVectors(n, ref).normalize(), w = new V().crossVectors(n, u);
-      const ang = (k) => { const dx = P[3 * k] - c.x, dy = P[3 * k + 1] - c.y, dz = P[3 * k + 2] - c.z; return Math.atan2(dx * w.x + dy * w.y + dz * w.z, dx * u.x + dy * u.y + dz * u.z); };
-      ids.sort((a, b) => ang(a) - ang(b));
-      const ci = P.length / 3; P.push(c.x, c.y, c.z);
-      for (let k = 0; k < ids.length; k++) this.idx.push(ci, ids[k], ids[(k + 1) % ids.length]);   // counter-clockwise about +n = faces outward (+n is the removed side)
+    // close the cut: the bead cross-section lying in the plane becomes an end cap (otherwise the cut end is hollow).
+    // Cap exactly the open edges left in the plane (vertices welded by position), loop by loop, by ear clipping
+    const keyOf = new Map(), canon = (k) => { const kk = Math.round(P[3 * k] * 1e4) + ',' + Math.round(P[3 * k + 1] * 1e4) + ',' + Math.round(P[3 * k + 2] * 1e4); let c = keyOf.get(kk); if (c === undefined) { c = k; keyOf.set(kk, k); } return c; };
+    const E = new Map();
+    for (let t = from; t < this.idx.length; t += 3) {
+      const tv = [canon(this.idx[t]), canon(this.idx[t + 1]), canon(this.idx[t + 2])];
+      if (tv[0] === tv[1] || tv[1] === tv[2] || tv[0] === tv[2]) continue;
+      for (let k = 0; k < 3; k++) {
+        const i = tv[k], j = tv[(k + 1) % 3], key = i < j ? i + '_' + j : j + '_' + i;
+        const e = E.get(key); if (e) e.n++; else E.set(key, { n: 1, i, j });
+      }
+    }
+    const next = new Map();
+    for (const e of E.values()) if (e.n === 1 && Math.abs(sd(e.i)) < 1e-4 && Math.abs(sd(e.j)) < 1e-4) next.set(e.j, e.i); // cap runs against the open edge
+    const ref = Math.abs(n.x) < 0.9 ? new V(1, 0, 0) : new V(0, 1, 0), u = new V().crossVectors(n, ref).normalize(), w = new V().crossVectors(n, u);
+    const uv = (k) => [P[3 * k] * u.x + P[3 * k + 1] * u.y + P[3 * k + 2] * u.z, P[3 * k] * w.x + P[3 * k + 1] * w.y + P[3 * k + 2] * w.z];
+    const seen = new Set();
+    for (const st of next.keys()) {
+      if (seen.has(st)) continue;
+      const loop = []; let k = st;
+      while (k !== undefined && !seen.has(k)) { seen.add(k); loop.push(k); k = next.get(k); }
+      if (k !== st || loop.length < 3) continue;
+      // ear clipping in the plane; orientation follows the loop direction (already reversed against the open edges)
+      const pts = loop.map(uv);
+      let area = 0; for (let q = 0; q < pts.length; q++) { const [x0, y0] = pts[q], [x1, y1] = pts[(q + 1) % pts.length]; area += x0 * y1 - x1 * y0; }
+      const sgn = area >= 0 ? 1 : -1, idx = loop.map((_, q) => q);
+      const cross = (a, b, c) => ((pts[b][0] - pts[a][0]) * (pts[c][1] - pts[a][1]) - (pts[b][1] - pts[a][1]) * (pts[c][0] - pts[a][0])) * sgn;
+      const inTri = (p, a, b, c) => cross(a, b, p) >= -1e-12 && cross(b, c, p) >= -1e-12 && cross(c, a, p) >= -1e-12;
+      let guard = 0;
+      while (idx.length > 3 && guard++ < 10000) {
+        let cut = false;
+        for (let q = 0; q < idx.length; q++) {
+          const a0 = idx[(q + idx.length - 1) % idx.length], b0 = idx[q], c0 = idx[(q + 1) % idx.length];
+          if (cross(a0, b0, c0) <= 1e-12) continue;
+          if (idx.some((m) => m !== a0 && m !== b0 && m !== c0 && inTri(m, a0, b0, c0))) continue;
+          this.idx.push(loop[a0], loop[b0], loop[c0]); idx.splice(q, 1); cut = true; break;
+        }
+        if (!cut) { for (let q = 1; q + 1 < idx.length; q++) this.idx.push(loop[idx[0]], loop[idx[q]], loop[idx[q + 1]]); idx.length = 0; }
+      }
+      if (idx.length === 3) this.idx.push(loop[idx[0]], loop[idx[1]], loop[idx[2]]);
     }
   }
   geometry() {
@@ -1154,6 +1182,38 @@ const planesFor = (p, refA, refB) => ({
   start: p.startPlane ? { ...p.startPlane, at: refA } : null,
   end: p.endPlane && p.lenMode !== 'length' ? { ...p.endPlane, at: refB } : null,
 });
+// what kind of joint is along this edge: fraction of the length where the mating part continues one of the edge's faces
+// flush (coplanar, same side = butt / mitre seam) and fraction where a part is against the edge at all
+function jointKind(ch, ctx, maxD) {
+  if (!ctx.nearestNormal || ch.virtual || ch.flare) return null;
+  let butt = 0, mated = 0, tot = 0;
+  const N = Math.max(8, Math.min(24, Math.round(ch.length / 10)));
+  for (let k = 0; k < N; k++) {
+    const sm = sampleAt(ch, ch.length * (k + 0.5) / N), pa = partOf(ch, sm.seg);
+    const bis = sm.nl.clone().add(sm.nr);
+    if (bis.lengthSq() < 1e-6) continue;
+    tot++;
+    const qb = sm.p.clone().addScaledVector(bis.normalize(), 0.2);
+    if (ctx.nearestNormal(qb, pa, maxD)) mated++;
+    let isButt = false;
+    for (const [nX, nY] of [[sm.nl, sm.nr], [sm.nr, sm.nl]]) {
+      const dir = nY.clone().addScaledVector(nX, -nY.dot(nX));
+      if (dir.lengthSq() < 1e-4) continue;
+      dir.normalize();
+      for (const d of [0.6, 1.5, 2.6, 3.8]) {
+        const q = sm.p.clone().addScaledVector(dir, d).addScaledVector(nX, 0.3);
+        const h = ctx.nearestNormal(q, pa, 0.9);
+        if (!h || h.n.dot(nX) < 0.9) continue;
+        const r = h.pt.clone().sub(sm.p);
+        if (Math.abs(r.dot(nX)) < 1 && r.dot(dir) > 0.1) { isButt = true; break; }
+      }
+      if (isButt) break;
+    }
+    if (isButt) butt++;
+  }
+  return tot ? { butt: butt / tot, mated: mated / tot } : null;
+}
+
 function lenPerDeg(ch) {
   if (ch.closed) return ch.length / 360;
   const g = (i) => new V(ch.pts[3 * i], ch.pts[3 * i + 1], ch.pts[3 * i + 2]);
@@ -1344,9 +1404,13 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
           if (hit) {
             nB = hit.n; bPart = hit.part;
             const dL = segFrame(ch, i, 'R').nM.dot(nB), dR = segFrame(ch, i, 'L').nM.dot(nB);
-            let m2 = dL > dR ? 'L' : 'R';
-            if (flip) m2 = m2 === 'L' ? 'R' : 'L';
-            f = segFrame(ch, i, m2);
+            // only a clear answer overrides the side chosen for the whole edge (a mate with a corner radius under the
+            // edge gives a tilted normal that both faces point away from about equally)
+            if (Math.abs(dL - dR) > 0.35) {
+              let m2 = dL > dR ? 'L' : 'R';
+              if (flip) m2 = m2 === 'L' ? 'R' : 'L';
+              f = segFrame(ch, i, m2);
+            }
           }
         }
         info.push({ f, nB, bPart, sPart: partOf(ch, i), dirs: legDirs(f, nB) });
@@ -1367,6 +1431,12 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
         if (!hit && convex) free += f.len;
       }
       if (free > 0.98 * ch.length) { errors.push('Nothing is welded to this edge – pick an edge where two parts meet (or use ▱ Between 2 faces)'); continue; }
+    }
+    if (!chain0.flare && !chain.virtual && (type === 'groove' || type === 'fillet' || type === 'stitch' || type === 'tack') && !chain.butt) {
+      // wrong weld type for the joint: a fillet on a flush butt/mitre seam, or a groove cap on a T/fillet joint
+      const jk = jointKind(chain, ctx, maxD);
+      if (jk && !grooveLike && jk.butt >= 0.35) errors.push('This looks like a butt joint (parts end to end, flush) – a Groove weld fits it; a fillet has no corner to sit in');
+      if (jk && type === 'groove' && jk.butt < 0.1 && jk.mated > 0.6) errors.push('This looks like a T / fillet joint (one part against the face of the other) – use a Fillet weld; a groove cap does not fit it');
     }
     if (grooveLike && ctx.isInside && (flip || weld.reverse)) {
       // never put a cap on a face that is buried against another part
@@ -1398,8 +1468,8 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
         const rl = rings[rings.length - 1];
         // close the bead: both ends and both legs, so it is a solid body from every side (also with the parts hidden)
         if (!fullLoop) {
-          if (runLo) runOutBlock(mb, rings[0], endDir(false), runLo, ctx, Math.max(legA, legB), true); else mb.fan(rings[0].root, rings[0].ring);
-          if (runHi) runOutBlock(mb, rl, endDir(true), runHi, ctx, Math.max(legA, legB), false); else mb.fan(rl.root, rl.ring);
+          mb.fan(rings[0].root, rings[0].ring); if (runLo) runOutBlock(mb, rings[0], endDir(false), runLo, ctx, Math.max(legA, legB), true);
+          mb.fan(rl.root, rl.ring); if (runHi) runOutBlock(mb, rl, endDir(true), runHi, ctx, Math.max(legA, legB), false);
         }
         {
           const runs = fullLoop ? [...rings, rings[0]] : rings;
@@ -1430,9 +1500,13 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
             // decide the weld face of THIS segment from the real mating surface (the edge face that
             // points most along the mating normal carries the bead); Flip swaps to the other face
             const dL = segFrame(ch, i, 'R').nM.dot(nB), dR = segFrame(ch, i, 'L').nM.dot(nB);
-            let m2 = dL > dR ? 'L' : 'R';
-            if (flip) m2 = m2 === 'L' ? 'R' : 'L';
-            f = segFrame(ch, i, m2);
+            // only a clear answer overrides the side chosen for the whole edge (a mate with a corner radius under the
+            // edge gives a tilted normal that both faces point away from about equally)
+            if (Math.abs(dL - dR) > 0.35) {
+              let m2 = dL > dR ? 'L' : 'R';
+              if (flip) m2 = m2 === 'L' ? 'R' : 'L';
+              f = segFrame(ch, i, m2);
+            }
           }
         }
         const useTrim = p.trim && ctx.sDist && !grooveLike && !fl; // flare legs run along chords inside the round part: no surface check
@@ -1523,7 +1597,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
         mb.strip(run.map((r) => r.ring));
         if (fullLoop && runs.length === 1 && !wrapBroken) mb.strip([run[run.length - 1].ring, run[0].ring]);
         else { mb.fan(run[0].root, run[0].ring); mb.fan(run[run.length - 1].root, run[run.length - 1].ring); }
-        if (closedSolid) {
+        { // always a closed body (root faces too): a root gap shows the underside
           const last = N_SEG;
           if (grooveLike) mb.strip(run.map((r) => [r.ring[last], r.root, r.ring[0]]));
           else { mb.strip(run.map((r) => [r.ring[0], r.root])); mb.strip(run.map((r) => [r.root, r.ring[last]])); }
@@ -1855,10 +1929,22 @@ function runOutBlock(mb, r, dir, ext, ctx, maxLeg) {
     if (nrm.lengthSq() < 1e-16) return;
     if (nrm.dot(dir) >= 0) mb.idx.push(ia, ib, ic); else mb.idx.push(ia, ic, ib);
   };
+  // the block is its own closed body on top of the sweep's end cap: top = height field, base = the same grid at 0
+  // (the sweep's coarse end ring and this fine grid can't share edges without T-junctions)
+  const B0 = Q.map((qj) => qj.map((q) => mb.vert(q)));
+  const flat = (ja, ka, jb, kb, jc, kc) => T[ja][ka] < 1e-6 && T[jb][kb] < 1e-6 && T[jc][kc] < 1e-6;
+  const cell = (ja, ka, jb, kb, jc, kc) => {
+    if (flat(ja, ka, jb, kb, jc, kc)) return;
+    const qa = Q[ja][ka], qb = Q[jb][kb], qc = Q[jc][kc];
+    tri(qa, qb, qc, E[ja][ka], E[jb][kb], E[jc][kc]);
+    const nrm = qb.clone().sub(qa).cross(qc.clone().sub(qa));
+    if (nrm.lengthSq() < 1e-16) return;
+    if (nrm.dot(dir) >= 0) mb.idx.push(B0[ja][ka], B0[jc][kc], B0[jb][kb]); else mb.idx.push(B0[ja][ka], B0[jb][kb], B0[jc][kc]);
+  };
   for (let j = 0; j < P.length - 1; j++) for (let k = 0; k < K; k++) {
-    const a = Q[j][k], b = Q[j + 1][k], cc = Q[j + 1][k + 1], d = Q[j][k + 1];
-    tri(a, b, cc, E[j][k], E[j + 1][k], E[j + 1][k + 1]);
-    tri(a, cc, d, E[j][k], E[j + 1][k + 1], E[j][k + 1]);
+    if (k === 0) { cell(j, 0, j + 1, 1, j, 1); continue; } // first ring of cells meets at the root (one apex)
+    cell(j, k, j + 1, k, j + 1, k + 1);
+    cell(j, k, j + 1, k + 1, j, k + 1);
   }
   // side walls along the section outline: root -> first toe, the ring, last toe -> root
   const loop = [];
