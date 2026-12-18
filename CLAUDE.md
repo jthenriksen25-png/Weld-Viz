@@ -148,6 +148,31 @@ enters the metal; end = that height field, plus side walls. Then the exact plane
 faces running into the metal. (2) Beads are always closed solids in the viewer (leg faces + both end caps), not only on export
 (`closedSolid`), so an end never looks open/hollow with the parts hidden. Bend tests: bend-wall max depth inside the bend 0.018 mm (tessellation).
 
+## V2.1.0 – OEM audit fixes: root gaps, flare welds, weld stops where the mate ends
+From `docs/oem-weld-issues.md` (82-weld audit on `testdata/oem/`). Harness: `npm run build` then `node test/oem-weld/run.mjs [ids]`
+(74/82 as expected, was 52). `SECTION=<axis>,<value>` stores bead + part cross-sections in results.json; `VIEW=x,y,z AT=x,y,z ZOOM=k` set the shot.
+- **Root gaps bridged** (issue 1): the mate-side surface walk in `buildSweep`/`profile0` may start up to `GAP_MAX` (0.75) legs from the
+  root (was 0.2), and `maxD` (how far the mate may be) grew to 0.8 leg for fillet/stitch/tack. The bead's leg face crosses the gap from
+  the root to the toe on the mate. Editor info shows "root gap X bridged". Harness metric `gapBad` checks the bead touches the mate.
+- **Weld stops where the mating part ends** (issue 3): `freeEnds` (engine.js) finds stretches at either end of an open edge with no part
+  across from it (nearest point of the mate must be beside the edge, not past its end; `nearestNormal` now also returns `pt`) and moves
+  the start/end reference in; offsets apply from there. Not for ends with a picked flat face. Info: "stops X short where nothing is against the edge".
+- **Flare welds** (issue 2): "Between 2 faces" with a curved face (pipe/round bar/bend radius) builds a flare-bevel or flare-V seam
+  (`flareSeam` in facepair.js): face axis from the normals, slices along it, least-squares circle per slice, contact line from the circles,
+  angular extent of each curved face (a bend arc ends where its flat starts). The groove side is where the faces were clicked; Flip = other
+  side. `flareNormals` replaces each round face by the chord plane to its toe (toe at leg distance from the other member's tangent plane;
+  a flat member's toe = the other toe's reach + 0.3 leg); bead uses the old ring builder, crown x0.35, no surface trim. `chain.flare` is saved
+  in projects. Sections checked visually (03b/c pipe on plate, 10b V-angle, 10d channel bend, 10e bar-bar, 10f bar-plate).
+- Fixes: Flip on an edge with only one open side keeps the bead and swaps unequal legs (core `rebuildWeld`, note in the info line);
+  tacks no longer stack after switching from a Degrees stitch (`angular` only counts for stitches); stitches that wrap past the seam of a
+  closed loop were treated as a run-out and left open; run-out sections took the root of the previous segment's start (bead never ran
+  down past the edge end, e.g. 01i through a corner clip) - `section()` now takes the root from the chain points.
+- V2.0.11 bend-fillet end unchanged (failure-test lowest-y profile identical, screenshots match JT's body).
+- Harness fixes (not goalposts): 10b, 10d, 10e face clicks hit other parts (bars / V-angle in the way): camera moved or closer.
+- Still open: 07b/12f wrong-type warnings (a butt-seam detector gave false positives on saddles and curved mates, removed), 07a/07c groove
+  caps on the mitre have open ends, 07e pleats/stitch count at small corner radii, 13d/13e open-corner closure, 09e tab-and-slot plug fill,
+  01i run-out block has open/non-manifold edges in the metric (looks closed).
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -159,6 +184,10 @@ faces running into the metal. (2) Beads are always closed solids in the viewer (
 - A few guarded debug hooks remain in `engine.js` (`globalThis.__dbgSweep`, harmless).
 - `hitFace` does a linear triangle scan per hover; may need caching on very large parts.
 - Bead end flush to the picked plane (optional).
+
+## Standing rule (JT, confirmed on V2.0.11)
+When a flat face is picked as weld start/end, the weld continues straight, tangent to the selected edge, to that face, and stops at
+any body it runs into (never passes through metal). Keep this behavior; make other fixes consistent with it.
 
 ## Working preferences (JT)
 Direct, specific answers; push back when results don't match real shop experience. Test on real parts and screenshots
@@ -188,4 +217,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.0.11. Older versions are not kept; use git history.
+**Current version:** V2.1.0. Older versions are not kept; use git history.

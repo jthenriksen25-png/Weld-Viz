@@ -52,6 +52,7 @@ export function faceFaceChain(trisA, trisB, partA, opts = {}) {
   const A = triData(trisA), B = triData(trisB);
   if (!A.tris.length || !B.tris.length) return { error: 'Empty face' };
   const diag = opts.diag || 100, eps = Math.max(1e-4, diag * 1e-6), gapTol = opts.gapTol ?? Math.max(2, diag * 0.01);
+  if (isCurved(A) || isCurved(B)) return flareSeam(A, B, partA, gapTol, opts);
   const nA = A.n, nB = B.n;
   const dir0 = cross(nA, nB);
   if (len(dir0) < 0.02) {
@@ -183,4 +184,136 @@ function buttSeam(A, B, partA, gapTol) {
 function orient(pts) {
   const d = sub(pts[pts.length - 1], pts[0]); const k = [0, 1, 2].sort((a, b) => Math.abs(d[b]) - Math.abs(d[a]))[0];
   return d[k] < 0 ? pts.slice().reverse() : pts;
+}
+
+/* ---------------- flare welds: a curved face (pipe, round bar, bend radius) against a flat or curved face ----------------
+   The seam is the line where the two surfaces touch (closest approach). The chain stores, per segment, the contact
+   normal of face A, the axis and both radii; buildWeld turns that into a flare-bevel / flare-V fillet for the chosen side. */
+const isCurved = (D) => D.tris.some((t) => dot(t.n, D.n) < 0.995);
+function axisOf(D) { // direction the face normals don't vary along (smallest eigenvector of sum n n^T)
+  const M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (const t of D.tris) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) M[i][j] += t.n[i] * t.n[j];
+  const tr = M[0][0] + M[1][1] + M[2][2];
+  const K = M.map((r, i) => r.map((v, j) => (i === j ? tr : 0) - v));
+  let v = norm([0.577, 0.578, 0.5771]);
+  for (let it = 0; it < 200; it++) v = norm([dot(K[0], v), dot(K[1], v), dot(K[2], v)]);
+  return v;
+}
+function sliceSegs(D, ax, t) { // cross-section of a face at axial position t: segments with their triangle normal
+  const out = [];
+  for (const T of D.tris) {
+    const P = [T.a, T.b, T.c], d = P.map((p) => dot(p, ax) - t), pts = [];
+    for (let i = 0; i < 3; i++) { const j = (i + 1) % 3; if ((d[i] <= 0 && d[j] > 0) || (d[i] > 0 && d[j] <= 0)) pts.push(mad(P[i], d[i] / (d[i] - d[j]), sub(P[j], P[i]))); }
+    if (pts.length === 2) out.push({ a: pts[0], b: pts[1], n: T.n });
+  }
+  return out;
+}
+function segSeg(p1, q1, p2, q2) { // closest points of two segments
+  const d1 = sub(q1, p1), d2 = sub(q2, p2), r = sub(p1, p2), a = dot(d1, d1), e = dot(d2, d2), f = dot(d2, r);
+  let s, t;
+  if (a < 1e-14 && e < 1e-14) { s = t = 0; }
+  else if (a < 1e-14) { s = 0; t = Math.max(0, Math.min(1, f / e)); }
+  else { const c = dot(d1, r); if (e < 1e-14) { t = 0; s = Math.max(0, Math.min(1, -c / a)); } else { const b = dot(d1, d2), den = a * e - b * b; s = den > 1e-14 ? Math.max(0, Math.min(1, (b * f - c * e) / den)) : 0; t = (b * s + f) / e; if (t < 0) { t = 0; s = Math.max(0, Math.min(1, -c / a)); } else if (t > 1) { t = 1; s = Math.max(0, Math.min(1, (b - c) / a)); } } }
+  const c1 = mad(p1, s, d1), c2 = mad(p2, t, d2);
+  return { d: len(sub(c1, c2)), c1, c2 };
+}
+function circleOf(segs) { // least-squares circle from segment midpoints and normals (m = c + r n): {r, c}
+  if (segs.length < 3) return null;
+  const m = segs.map((s) => [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2, (s.a[2] + s.b[2]) / 2]);
+  const mm = [0, 1, 2].map((k) => m.reduce((acc, p) => acc + p[k], 0) / m.length), nm = [0, 1, 2].map((k) => segs.reduce((acc, s) => acc + s.n[k], 0) / segs.length);
+  let num = 0, den = 0;
+  segs.forEach((s, i) => { const dn = sub(s.n, nm), dm = sub(m[i], mm); num += dot(dm, dn); den += dot(dn, dn); });
+  if (den < 1e-6) return null;
+  const r = num / den;
+  return { r, c: mad(mm, -r, nm) };
+}
+function flareSeam(A, B, partA, gapTol, opts) {
+  const cA = isCurved(A), cB = isCurved(B);
+  const ax = axisOf(cA ? A : B);
+  if (cA && cB && Math.abs(dot(axisOf(B), ax)) < 0.98) return { error: 'These curved faces are not parallel – pick two faces that lie side by side along their length.' };
+  if (!cA && Math.abs(dot(A.n, ax)) > 0.15) return { error: 'The flat face is not along the curved face – pick faces that touch along a line.' };
+  if (!cB && Math.abs(dot(B.n, ax)) > 0.15) return { error: 'The flat face is not along the curved face – pick faces that touch along a line.' };
+  const spanOf = (D) => { let lo = Infinity, hi = -Infinity; for (const t of D.tris) for (const v of [t.a, t.b, t.c]) { const s = dot(v, ax); lo = Math.min(lo, s); hi = Math.max(hi, s); } return [lo, hi]; };
+  const [la, ha] = spanOf(A), [lb, hb] = spanOf(B), lo = Math.max(la, lb), hi = Math.min(ha, hb);
+  if (hi - lo < 1e-3) return { error: 'The faces do not overlap along their length.' };
+  const N = Math.max(8, Math.min(120, Math.ceil((hi - lo) / 4))), inset = Math.min(1e-3 * (hi - lo), 0.01);
+  const sl = [];
+  for (let k = 0; k <= N; k++) {
+    const t = lo + inset + ((hi - lo - 2 * inset) * k) / N;
+    const sa = sliceSegs(A, ax, t), sb = sliceSegs(B, ax, t);
+    if (!sa.length || !sb.length) continue;
+    // contact from the fitted circles (exact for round surfaces, not thrown off by the facets)
+    const kA = cA ? circleOf(sa) : null, kB = cB ? circleOf(sb) : null;
+    if ((cA && !(kA && kA.r > 0)) || (cB && !(kB && kB.r > 0))) continue;
+    const pl = (D, segs) => { const s0 = segs[0]; return { n: s0.n, p: s0.a }; };
+    let nC, C, gap;
+    if (kA && kB) { const d = sub(kB.c, kA.c); nC = norm(mad(d, -dot(d, ax), ax)); gap = len(mad(d, -dot(d, ax), ax)) - kA.r - kB.r; C = mad(kA.c, kA.r + gap / 2, nC); }
+    else if (kA) { const P = pl(B, sb); nC = P.n.map((v) => -v); const h = dot(sub(kA.c, P.p), P.n); gap = h - kA.r; C = mad(kA.c, -(kA.r + gap / 2), P.n); }
+    else { const P = pl(A, sa); nC = P.n; const h = dot(sub(kB.c, P.p), P.n); gap = h - kB.r; C = mad(kB.c, -(kB.r + gap / 2), P.n); }
+    if (gap > gapTol || gap < -0.25 * Math.min(kA ? kA.r : Infinity, kB ? kB.r : Infinity)) continue;
+    // the contact must lie on both faces (a partial cylinder, e.g. a bend, may face away from the other part)
+    const onFace = (segs) => segs.some((q) => segSeg(q.a, q.b, C, C).d < Math.max(1, 2 * Math.abs(gap)) + 0.5);
+    if (!onFace(sa) || !onFace(sb)) continue;
+    sl.push({ t, C, nC, rA: kA ? kA.r : Infinity, rB: kB ? kB.r : Infinity, gap: Math.max(0, gap), kA, kB, sa, sb });
+  }
+  if (sl.length < 2) return { error: 'These faces do not touch (gap > ' + gapTol.toFixed(1) + ' mm).' };
+  // straight seam (cylinder / bend): fit a line along the axis
+  const mC = [0, 1, 2].map((k) => sl.reduce((a, s) => a + s.C[k], 0) / sl.length), mt = sl.reduce((a, s) => a + s.t, 0) / sl.length;
+  const onLine = (t) => mad(mC, t - mt, ax);
+  const straight = sl.every((s) => len(sub(s.C, onLine(s.t))) < 0.5);
+  const pts = straight ? [onLine(sl[0].t), onLine(sl[sl.length - 1].t)] : sl.map((s) => s.C);
+  const ordered = orient(pts), rev = ordered[0] !== pts[0];
+  const mid = sl[sl.length >> 1];
+  const rA = Math.min(...sl.map((s) => s.rA)), rB = Math.min(...sl.map((s) => s.rB));
+  let nC = norm([0, 1, 2].map((k) => sl.reduce((a, s) => a + s.nC[k], 0)));
+  nC = norm(mad(nC, -dot(nC, ax), ax));
+  // groove side: the side of the contact where the faces were clicked
+  const g = norm(cross(ax, nC));
+  const ck = opts.clickA && opts.clickB ? dot(sub([(opts.clickA[0] + opts.clickB[0]) / 2, (opts.clickA[1] + opts.clickB[1]) / 2, (opts.clickA[2] + opts.clickB[2]) / 2], mid.C), g) : 1;
+  const gS = ck < 0 ? g.map((v) => -v) : g;
+  // how far round each curved face goes from the contact line, on the bead side (+) and the other side (-): a bend
+  // radius ends where the flat leg starts
+  const ext = (k, segs, up) => { let pl = 0, mi = 0; if (!k) return [Math.PI, Math.PI];
+    for (const q of segs) for (const v of [q.a, q.b]) { const d = sub(v, k.c); const a = Math.atan2(dot(d, gS), dot(d, up)); if (a > pl) pl = a; if (-a > mi) mi = -a; }
+    return [pl, mi]; };
+  const pA = [Math.PI, Math.PI], pB = [Math.PI, Math.PI];
+  for (const q of sl) { const ea = ext(q.kA, q.sa, nC), eb = ext(q.kB, q.sb, nC.map((v) => -v)); for (const i of [0, 1]) { pA[i] = Math.min(pA[i], ea[i]); pB[i] = Math.min(pB[i], eb[i]); } }
+  const flare = { nC, g: gS, rA, rB, pA, pB, gap: Math.max(...sl.map((s) => s.gap)) };
+  const n = ordered.length, segN = n - 1;
+  const flat = new Float32Array(3 * n); ordered.forEach((p, i) => { flat[3 * i] = p[0]; flat[3 * i + 1] = p[1]; flat[3 * i + 2] = p[2]; });
+  const ch = { pts: flat, n, closed: false, segN, nL: new Float32Array(3 * segN), nR: new Float32Array(3 * segN), part: partA, virtual: true, flare };
+  flareNormals(ch, 6, 6, false);
+  finalizeChain(ch);
+  return { chain: ch };
+}
+// set the chain's two face normals for a flare bead of size uA x uB (each toe at that distance from the other member's
+// tangent plane): a curved face is replaced by its chord plane to the toe. Returns the leg lengths along both faces.
+export function flareNormals(ch, uA, uB, flip) {
+  const F = ch.flare, nC = F.nC, g = flip ? F.g.map((v) => -v) : F.g, side = flip ? 1 : 0;
+  // toe of a round face in (along g, height from the tangent plane) coordinates: on the circle, or past the end of the
+  // arc (bend radius) straight along the flat that follows it
+  const toe = (r, u, pmax) => {
+    if (!isFinite(r)) return null;
+    const ph = Math.acos(Math.max(-1, 1 - Math.min(u, 2 * r) / r));
+    if (ph <= pmax || pmax > Math.PI / 2 + 0.3) { const q = Math.min(ph, pmax); return [r * Math.sin(q), r * (1 - Math.cos(q))]; }
+    const x = r * Math.sin(pmax), h = r * (1 - Math.cos(pmax)), k = (u - h) / Math.max(0.05, Math.sin(pmax));
+    return [x + k * Math.cos(pmax), h + k * Math.sin(pmax)];
+  };
+  let TA = toe(F.rA, uA, F.pA ? F.pA[side] : Math.PI), TB = toe(F.rB, uB, F.pB ? F.pB[side] : Math.PI);
+  if (!TA) TA = [(TB ? TB[0] : uA) + 0.3 * uA, 0];
+  if (!TB) TB = [(TA ? TA[0] : uB) + 0.3 * uB, 0];
+  // chord plane normals (2D: x along g, y along nC; A lies below, B above): A's points toward B, B's toward A
+  const lA = Math.hypot(TA[0], TA[1]) || 1, lB = Math.hypot(TB[0], TB[1]) || 1;
+  const nA2 = [TA[1] / lA, TA[0] / lA], nB2 = [TB[1] / lB, -TB[0] / lB];
+  const nA = norm(mad(mad([0, 0, 0], nA2[0], g), nA2[1], nC)), nB = norm(mad(mad([0, 0, 0], nB2[0], g), nB2[1], nC));
+  const legA = lA, legB = lB;
+  for (let i = 0; i < ch.segN; i++) {
+    const t = norm(sub([ch.pts[3 * i + 3], ch.pts[3 * i + 4], ch.pts[3 * i + 5]], [ch.pts[3 * i], ch.pts[3 * i + 1], ch.pts[3 * i + 2]]));
+    const dA = mad(nB, -dot(nB, nA), nA), dAt = mad(dA, -dot(dA, t), t);
+    const leftA = dot(cross(nA, t), dAt) > 0;
+    const sv = leftA ? nA : nB.map((v) => -v), rv = leftA ? nB.map((v) => -v) : nA;
+    for (let k = 0; k < 3; k++) { ch.nL[3 * i + k] = sv[k]; ch.nR[3 * i + k] = rv[k]; }
+    ch.mate = leftA ? 'R' : 'L';
+  }
+  return { legA, legB };
 }

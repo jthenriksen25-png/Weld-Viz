@@ -682,10 +682,10 @@ function addVirtualChain(ch) {
   const key = 'f' + (S.faceCounter++);
   ch.key = key; S.virtual.set(key, ch); S.chainsByKey.set(key, ch); return key;
 }
-export function chainToJSON(ch) { return { pts: Array.from(ch.pts), nL: Array.from(ch.nL), nR: Array.from(ch.nR), part: ch.part, butt: ch.butt, mate: ch.mate }; }
+export function chainToJSON(ch) { return { pts: Array.from(ch.pts), nL: Array.from(ch.nL), nR: Array.from(ch.nR), part: ch.part, butt: ch.butt, mate: ch.mate, flare: ch.flare }; }
 export function chainFromJSON(d) {
   const n = d.pts.length / 3, segN = n - 1;
-  const ch = { pts: Float32Array.from(d.pts), n, closed: false, segN, nL: Float32Array.from(d.nL), nR: Float32Array.from(d.nR), part: d.part, virtual: true, butt: d.butt, mate: d.mate };
+  const ch = { pts: Float32Array.from(d.pts), n, closed: false, segN, nL: Float32Array.from(d.nL), nR: Float32Array.from(d.nR), part: d.part, virtual: true, butt: d.butt, mate: d.mate, flare: d.flare };
   finalizeChain(ch); return ch;
 }
 // map a click to the part, its original triangle index and the flat list of that face's triangles
@@ -727,8 +727,8 @@ function onFacePick(e) {
   const hf = hitFace(e);
   if (!hf) return;
   const { pi, part, tris } = hf;
-  if (fp.step === 1) { fp.step = 2; fp.a = { part: pi, tris }; showFaceHi(tris); hooks.hint(); return; }
-  const r = faceFaceChain(fp.a.tris, tris, fp.a.part, { diag: S.diag });
+  if (fp.step === 1) { fp.step = 2; fp.a = { part: pi, tris, point: hf.point.toArray() }; showFaceHi(tris); hooks.hint(); return; }
+  const r = faceFaceChain(fp.a.tris, tris, fp.a.part, { diag: S.diag, clickA: fp.a.point, clickB: hf.point.toArray() });
   if (r.error) { notify(r.error, 'bad'); cancelFacePick(); hooks.renderEditor(); hooks.hint(); return; }
   const key = addVirtualChain(r.chain);
   if (r.chain.butt && !w.chainKeys.length && w.type !== 'groove') setWeldType(w, 'groove'); // flat-to-flat seam = butt weld
@@ -922,7 +922,7 @@ function nearestNormal(pt, excl, maxD) {
     _ta.fromBufferAttribute(pos, ia); _tb.fromBufferAttribute(pos, ib); _tc.fromBufferAttribute(pos, ic);
     const n = _tb.clone().sub(_ta).cross(_tc.clone().sub(_ta));
     if (n.lengthSq() < 1e-18) return;
-    bd = r.distance; best = { n: n.normalize(), d: r.distance, part: i };
+    bd = r.distance; best = { n: n.normalize(), d: r.distance, part: i, pt: r.point.clone() };
   });
   return best;
 }
@@ -1015,7 +1015,15 @@ export function rebuildWeld(w) {
   const chains = w.chainKeys.map((k) => S.chainsByKey.get(k)).filter(Boolean);
   if (!chains.length) { w.stats = null; w.errors = []; w.rawDims = []; updateWeldDims(w); requestRender(); return; }
   let res;
-  try { res = buildWeld(w, chains, weldCtx()); }
+  try {
+    res = buildWeld(w, chains, weldCtx());
+    // Flip on an edge with only one open side (the other is buried): keep the bead where it can go, swap the legs instead
+    if (w.flip && !res.geometry && res.errors.includes('Weld too short to build')) {
+      const p = w.params, t = { ...w, flip: false, sides: {}, params: p.equal ? p : { ...p, leg1: p.leg2, leg2: p.leg1 } };
+      const r2 = buildWeld(t, chains, weldCtx());
+      if (r2.geometry) { res = r2; res.stats.note = p.equal ? 'Only one side of this edge is open – Flip has nothing to flip to' : 'Only one side of this edge is open – Flip swapped the legs'; }
+    }
+  }
   catch (err) { console.error(err); w.errors = ['Weld generation failed: ' + err.message]; w.stats = null; w.rawDims = []; updateWeldDims(w); return; }
   w.stats = res.stats; w.errors = [...new Set(res.errors)]; w.rawDims = res.dims;
   if (res.geometry) {
