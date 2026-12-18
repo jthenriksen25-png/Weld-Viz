@@ -113,6 +113,14 @@ the section-sweep builder. Tests: bend-extend/tilt/gusset/obtuse all clean (0 po
 Open question to JT: on his bracket the gusset's rounded corner leaves a gap above the bend; the bead is visible through that gap from
 the other side. Asked him for a photo of a real welded part to know how the weld should look there.
 
+## V2.0.8 – bead follows the bend radius to the picked flat
+JT: with a flat picked beyond a bend, the bead ran straight past the bend (right angle, sticking out of the metal). Now `marchSurface`
+(engine.js) walks the root along the real surface (snapped to the plate part, kept in the plane perpendicular to the bend axis) until it
+meets the picked plane (or lies in it, 0.2 mm tol); `buildWeld` uses that arc length instead of the straight solve, and `buildSweep`'s
+run-out (`ch.march0/march1`) rotates the last real section about the bend axis along that path instead of translating it. Falls back to the
+old straight run-out if the path never reaches the plane. Needs `ctx.snapPart` (core.js). Tests bend-*.mjs pass (length now follows the arc,
+e.g. 76 -> 88 mm). Not yet verified on JT's real part. Note JT: gaps in customer CAD are filled in real life; don't treat them as errors.
+
 ## Known leftovers / ideas
 - Corner wrap verified on the demo only; **test on real customer STEP files** and report failures.
 - Welds with "Keep bead on the metal" off and virtual (between 2 faces) welds still use the older ring builder.
@@ -150,4 +158,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.0.7. Older versions are not kept; use git history.
+**Current version:** V2.0.8. Older versions are not kept; use git history.

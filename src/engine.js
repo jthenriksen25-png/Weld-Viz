@@ -925,6 +925,18 @@ function buildSweep(ch, a, b, ctx, P) {
       // beyond the real edge (straight run-out to a picked flat): repeat the last real section, moved along the tangent
       const sb = s > sHi ? sHi - 0.02 * maxLeg : sLo + 0.02 * maxLeg, sc = section(sb), r0 = profile0(sc, sb);
       if (!r0) return null;
+      const mm = s > sHi ? ch.march1 : ch.march0;
+      if (mm) {
+        // follow the bend: rotate the last real section about the bend axis and place it on the surface path
+        const dd = s > sHi ? s - sHi : sLo - s, pts = mm.pts;
+        let k = 1; while (k < pts.length - 1 && pts[k].d < dd) k++;
+        const A = pts[k - 1], B = pts[k], u = B.d > A.d ? Math.max(0, Math.min(1, (dd - A.d) / (B.d - A.d))) : 0;
+        const P = A.P.clone().lerp(B.P, u), q = A.q.clone().slerp(B.q, u);
+        // the march started at the real end; the section was cut 0.02*maxLeg inside, so shift by that much first
+        const R0 = r0.root;
+        const place = (v) => v.clone().sub(R0).applyQuaternion(q).add(P);
+        return { ring: r0.ring.map(place), root: P.clone() };
+      }
       const d = sc.m.clone().multiplyScalar(s - sb);
       return { ring: r0.ring.map((v) => v.clone().add(d)), root: r0.root.clone().add(d) };
     }
@@ -1217,14 +1229,35 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
 
     let ch = weld.reverse ? getReversed(chain) : chain;
     // flat-face start/stop: if the edge stops short of the picked flat (bend radius in between) continue it straight
-    let refA = null, refB = null;
+    let refA = null, refB = null, marches = [];
     const OVR = 3 * maxLegAll;
     if (p.startPlane || p.endPlane) {
-      const sA0 = p.startPlane ? solvePlaneExt(ch, p.startPlane) : null;
-      const sB0 = p.endPlane && p.lenMode !== 'length' ? solvePlaneExt(ch, p.endPlane) : null;
+      let sA0 = p.startPlane ? solvePlaneExt(ch, p.startPlane) : null;
+      let sB0 = p.endPlane && p.lenMode !== 'length' ? solvePlaneExt(ch, p.endPlane) : null;
+      // when the path has to leave the edge to reach the plane (bend radius), follow the metal surface instead of going straight
+      const marchFor = (sx, pl) => {
+        if (sx === null || !(sx > ch.length + 1e-6 || sx < -1e-6) || ch.closed) return null;
+        const end = sx > 0 ? 1 : 0, i = end ? ch.segN - 1 : 0, sg = partOf(ch, i);
+        const smp = sampleAt(ch, end ? ch.length : 0);
+        const d = new V(ch.pts[3 * (i + 1)] - ch.pts[3 * i], ch.pts[3 * (i + 1) + 1] - ch.pts[3 * i + 1], ch.pts[3 * (i + 1) + 2] - ch.pts[3 * i + 2]).normalize();
+        if (!end) d.negate();
+        const nb = ctx.nearestNormal ? ctx.nearestNormal(smp.p.clone().addScaledVector(d, -0.05), sg, 0.5) : null;
+        const cand = nb && nb.part !== sg ? [nb.part, sg] : [sg];
+        for (const pi of cand) {
+          const m = marchSurface(ctx, smp.p, d, pi, 300, Math.max(0.4, 0.25 * maxLegAll), pl, OVR);
+          if (m && m.dCross !== null) return { end, m, sx: end ? ch.length + m.dCross : -m.dCross };
+        }
+        return null;
+      };
+      const mA = p.startPlane ? marchFor(sA0, p.startPlane) : null, mB = p.endPlane && sB0 !== null ? marchFor(sB0, p.endPlane) : null;
+      if (mA) sA0 = mA.sx; if (mB) sB0 = mB.sx;
+      marches = [mA, mB].filter(Boolean);
       // run the bead OVR past the face, then cut it exactly on the face's plane (extrude-to-face); never move bead points
       const e0 = Math.max(0, -Math.min(sA0 ?? 0, sB0 ?? 0)) + (sA0 !== null ? OVR : 0), e1 = Math.max(0, Math.max(sA0 ?? 0, sB0 ?? 0) - ch.length) + (sB0 !== null ? OVR : 0);
-      if (e0 > 1e-6 || e1 > 1e-6) ch = extendChain(ch, e0, e1);
+      if (e0 > 1e-6 || e1 > 1e-6) {
+        ch = extendChain(ch, e0, e1);
+        for (const mm of marches) ch['march' + mm.end] = mm.m;
+      }
       refA = sA0 === null ? null : sA0 + e0; refB = sB0 === null ? null : sB0 + e0;
       if (p.startPlane && refA !== null) refA = Math.max(0, Math.min(ch.length, refA));
       if (p.endPlane && refB !== null) refB = Math.max(0, Math.min(ch.length, refB));
@@ -1752,6 +1785,39 @@ export function solvePlaneExt(ch, pl, maxExt = 300) {
     if (dist < bd) { bd = dist; best = sv; }
   }
   return best;
+}
+
+
+// Walk along the metal surface (e.g. around a sheet-metal bend radius) from P0 in direction t0, staying on part `pi`.
+// Returns samples {d (arc length), P, q (rotation taking t0 to the local tangent)} and dCross = arc length where the path
+// meets `plane` (null if it never does within maxLen). Samples run on to dCross + extra.
+export function marchSurface(ctx, P0, t0, pi, maxLen, h, plane, extra) {
+  if (!ctx.snapPart || !ctx.sNormal || pi == null) return null;
+  const N = plane ? new V(...plane.n).normalize() : null, Q0 = plane ? new V(...plane.p0) : null;
+  const sg0 = plane ? N.dot(P0.clone().sub(Q0)) : 0;
+  if (plane && Math.abs(sg0) < 1e-6) return null;
+  const tol = 0.05 * h * 4;
+  let n0 = ctx.sNormal(P0, pi); if (!n0) return null;
+  const w = new V().crossVectors(t0, n0); if (w.lengthSq() < 1e-8) return null; w.normalize();
+  const out = [{ d: 0, P: P0.clone(), q: new THREE.Quaternion() }];
+  let p = P0.clone(), t = t0.clone(), d = 0, dCross = null, dEnd = maxLen;
+  while (d < dEnd) {
+    const p1 = p.clone().addScaledVector(t, h);
+    const sn = ctx.snapPart(p1, pi);
+    if (!sn) return null;
+    sn.addScaledVector(w, -w.dot(sn.clone().sub(p1)));   // never drift sideways along the bend axis
+    const c = sn.clone().sub(p), l = c.length();
+    if (l < 1e-9) return null;
+    const t1 = c.divideScalar(l);
+    const dPrev = d; d += l;
+    if (plane && dCross === null) {
+      const dd0 = sg0 * N.dot(p.clone().sub(Q0)), dd1 = sg0 * N.dot(sn.clone().sub(Q0));
+      if (dd1 <= tol) { dCross = dPrev + (dd0 - dd1 > 1e-9 ? l * Math.max(0, Math.min(1, (dd0 - tol) / (dd0 - dd1))) : l); dEnd = dCross + extra; }
+    }
+    p = sn; t = t1;
+    out.push({ d, P: p.clone(), q: new THREE.Quaternion().setFromUnitVectors(t0, t) });
+  }
+  return { pts: out, dCross };
 }
 
 // Straight continuation of a path by e0 before its start and e1 after its end (same normals / part as the end segment).

@@ -992,7 +992,13 @@ function snapToMetal(pt) {
   });
   return out;
 }
-export const weldCtx = (closed = false) => ({ slice: slicePart, snap: snapToMetal, sNormal: faceNormalNear, isInside: tester.isInside, castRay: tester.castRay, nearestNormal, sDist: (q, pi) => surfDist(q, pi, -1), bDist: (q, pi) => surfDist(q, null, pi), diag: S.diag, closed, dimOffset: Math.max(6, S.diag * 0.02) });
+function snapPartPt(pt, pi) {
+  const p = S.parts[pi];
+  if (!p || !p.visible || !p.mesh.geometry.boundsTree) return null;
+  const r = p.mesh.geometry.boundsTree.closestPointToPoint(pt, _tgt);
+  return r ? r.point.clone() : null;
+}
+export const weldCtx = (closed = false) => ({ slice: slicePart, snap: snapToMetal, snapPart: snapPartPt, sNormal: faceNormalNear, isInside: tester.isInside, castRay: tester.castRay, nearestNormal, sDist: (q, pi) => surfDist(q, pi, -1), bDist: (q, pi) => surfDist(q, null, pi), diag: S.diag, closed, dimOffset: Math.max(6, S.diag * 0.02) });
 
 export function disposeWeldObjects(w) {
   if (w.mesh) { weldGroup.remove(w.mesh); w.mesh.geometry.dispose(); w.mesh.material.dispose(); w.mesh = null; }
