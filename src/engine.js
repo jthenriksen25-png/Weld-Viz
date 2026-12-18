@@ -324,6 +324,19 @@ class MeshBuilder {
       const q = poly.filter((x, k) => x !== poly[(k + 1) % poly.length]);
       for (let k = 1; k + 1 < q.length; k++) this.idx.push(q[0], q[k], q[k + 1]);
     }
+    // close the cut: the bead cross-section lying in the plane becomes an end cap (otherwise the cut end is hollow)
+    const on = new Set();
+    for (let t = from; t < this.idx.length; t++) { const k = this.idx[t]; if (Math.abs(sd(k)) < 1e-5) on.add(k); }
+    if (on.size >= 3) {
+      const ids = [...on], c = new V();
+      for (const k of ids) c.add(new V(P[3 * k], P[3 * k + 1], P[3 * k + 2]));
+      c.multiplyScalar(1 / ids.length);
+      const ref = Math.abs(n.x) < 0.9 ? new V(1, 0, 0) : new V(0, 1, 0), u = new V().crossVectors(n, ref).normalize(), w = new V().crossVectors(n, u);
+      const ang = (k) => { const dx = P[3 * k] - c.x, dy = P[3 * k + 1] - c.y, dz = P[3 * k + 2] - c.z; return Math.atan2(dx * w.x + dy * w.y + dz * w.z, dx * u.x + dy * u.y + dz * u.z); };
+      ids.sort((a, b) => ang(a) - ang(b));
+      const ci = P.length / 3; P.push(c.x, c.y, c.z);
+      for (let k = 0; k < ids.length; k++) this.idx.push(ci, ids[k], ids[(k + 1) % ids.length]);   // counter-clockwise about +n = faces outward (+n is the removed side)
+    }
   }
   geometry() {
     if (this.clipped) {   // drop the points that clip() cut away

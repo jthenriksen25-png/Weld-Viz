@@ -134,7 +134,8 @@ meets the bend, its end is cut by the part surface (the inner bend radius shows 
 So `marchSurface` / surface-following run-out (V2.0.8, V2.0.9) was removed: engine.js is back to the V2.0.7 straight run-out, plus in
 `buildSweep`'s run-out each ring point travels straight until `ctx.castRay` hits the metal (after a nudge toward the bead centre; 0 if
 already inside) and stops there (`runOutHits`), then the exact plane clip. Replica: `OUT=/tmp/ node test/bend-wall.mjs` (wall + gusset,
-vertical edge, base-plate face as end). `ctx.snapPart` in core.js is now unused. Still not verified on JT's real part.
+vertical edge, base-plate face as end; `START_PLANE=1` also picks the gusset top as start). `MeshBuilder.clip` now also caps the cut (fan of the
+on-plane points) - before, a bead cut at a picked flat face was hollow/open at that end (JT: "topside is still open"). `ctx.snapPart` in core.js is now unused. Still not verified on JT's real part.
 
 ## Known leftovers / ideas
 - Corner wrap verified on the demo only; **test on real customer STEP files** and report failures.

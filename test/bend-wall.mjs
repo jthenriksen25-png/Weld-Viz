@@ -65,11 +65,16 @@ await pg.click('summary:has-text("Start / stop")'); await pg.waitForTimeout(200)
 await pg.locator('button:has-text("Flat face")').nth(1).click(); await pg.waitForTimeout(200);
 await click3([50, 6, 100]);   // base plate top face
 console.log('after end plane', await info());
-const views = { z1: [[96, 30, 200], [96, 30, 60]], t1: [[96, 160, 70], [96, 30, 62]],  w1: [[90, 60, 150], [102, 14, 62]], w2: [[150, 50, 90], [102, 14, 62]], w3: [[60, 40, 120], [102, 14, 62]] };
+if (process.env.START_PLANE) {
+  await pg.locator('button:has-text("Flat face")').first().click(); await pg.waitForTimeout(200);
+  await click3([90, 39.4, 60]);   // gusset sloped top face
+  console.log('after start plane', await info());
+}
+const views = { top1: [[140, 75, 100], [104, 42, 62]], top2: [[70, 70, 110], [104, 42, 62]], bot1: [[130, 25, 100], [102, 10, 62]],  z1: [[96, 30, 200], [96, 30, 60]], t1: [[96, 160, 70], [96, 30, 62]],  w1: [[90, 60, 150], [102, 14, 62]], w2: [[150, 50, 90], [102, 14, 62]], w3: [[60, 40, 120], [102, 14, 62]] };
 for (const k in views) { await cam(...views[k]); await pg.screenshot({ path: OUT + k + '.png' }); }
 // hide parts for a clean look at the bead
 await pg.evaluate(() => { for (const p of __weld.S.parts) { p.visible = false; p.mesh.visible = false; } });
-for (const k of ['z1','t1','w1']) { await cam(...views[k]); await pg.screenshot({ path: OUT + k + 'h.png' }); }
+for (const k of ['z1','top1','top2','bot1']) { await cam(...views[k]); await pg.screenshot({ path: OUT + k + 'h.png' }); }
 await cam(...views.w2); await pg.screenshot({ path: OUT + 'w2h.png' });
 console.log(logs.join('\n') || 'no errors');
 await b.close();
