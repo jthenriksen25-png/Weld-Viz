@@ -72,8 +72,8 @@ if (process.env.START_PLANE) {
 }
 const dump = await pg.evaluate(() => { const w = __weld.S.editing.weld, g = w.mesh.geometry.attributes.position.array; const pts = []; for (let i = 0; i < g.length; i += 3) if (g[i + 1] < 15) pts.push([+g[i].toFixed(2), +g[i + 1].toFixed(2), +g[i + 2].toFixed(2)]); return pts; });
 const arcY = (x) => (x < 96 ? 6 : x > 104 ? 14 : 14 - Math.sqrt(Math.max(0, 64 - (x - 96) ** 2)));
-let below = 0; for (const [x, y] of dump) if (y < arcY(x) - 0.05 && x >= 96 && x <= 104) below++;
-console.log('low pts', dump.length, 'below arc (inside metal)', below, 'min y', Math.min(...dump.map((p) => p[1])));
+let below = 0, dep = 0; for (const [x, y] of dump) if (y < arcY(x) - 0.05 && x >= 96 && x <= 104) { below++; dep = Math.max(dep, Math.hypot(x - 96, y - 14) - 8); }
+console.log("low pts", dump.length, "below arc (inside metal)", below, "max depth", dep.toFixed(3), 'min y', Math.min(...dump.map((p) => p[1])));
 const byX = {}; for (const [x, y] of dump) { const k = Math.round(x); byX[k] = Math.min(byX[k] ?? 99, y); } console.log('min y by x', JSON.stringify(byX));
 const views = { v1: [[96, 24, 130], [100, 14, 62]], v2: [[40, 40, 140], [100, 14, 62]],  top1: [[140, 75, 100], [104, 42, 62]], top2: [[70, 70, 110], [104, 42, 62]], bot1: [[130, 25, 100], [102, 10, 62]],  z1: [[96, 30, 200], [96, 30, 60]], t1: [[96, 160, 70], [96, 30, 62]],  w1: [[90, 60, 150], [102, 14, 62]], w2: [[150, 50, 90], [102, 14, 62]], w3: [[60, 40, 120], [102, 14, 62]] };
 for (const k in views) { await cam(...views[k]); await pg.screenshot({ path: OUT + k + '.png' }); }
