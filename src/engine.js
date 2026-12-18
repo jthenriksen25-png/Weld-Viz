@@ -938,28 +938,11 @@ function buildSweep(ch, a, b, ctx, P) {
       // beyond the real edge (straight run-out to a picked flat): repeat the last real section, moved along the tangent
       const sb = s > sHi ? sHi - 0.02 * maxLeg : sLo + 0.02 * maxLeg, sc = section(sb), r0 = profile0(sc, sb);
       if (!r0) return null;
-      const dist = s - sb, dir = sc.m.clone().multiplyScalar(Math.sign(dist));
-      // every bead point runs straight until it meets the metal (bend radius) and stops there, so the end of the run-out takes the
-      // shape of the part surface, like a bead extruded to a face and cut by the bend
-      const key = s > sHi ? 'hi' : 'lo';
-      let hit = runOutHits[key];
-      if (!hit) {
-        const cen = r0.ring.reduce((a, v) => a.add(v), new V()).multiplyScalar(1 / r0.ring.length);
-        hit = r0.ring.map((v) => {
-          if (!ctx.castRay || !ctx.isInside) return Infinity;
-          const o = v.clone().add(cen.clone().sub(v).normalize().multiplyScalar(0.05 * maxLeg + 0.05));
-          if (ctx.isInside(o)) return 0;
-          const h = ctx.castRay(o, dir, 300);
-          return h === null ? Infinity : h;
-        });
-        runOutHits[key] = hit;
-      }
-      const ad = Math.abs(dist);
-      return { ring: r0.ring.map((v, j) => v.clone().addScaledVector(dir, Math.min(ad, hit[j]))), root: r0.root.clone().addScaledVector(dir, ad) };
+      const d = sc.m.clone().multiplyScalar(s - sb);
+      return { ring: r0.ring.map((v) => v.clone().add(d)), root: r0.root.clone().add(d) };
     }
     return profile0(sec, s);
   };
-  const runOutHits = {};
   const profile0 = (sec, s) => {
     const I = info[sec.seg], m = sec.m;
     const phase = ((s - a) / ripPeriod) * Math.PI * 2;
@@ -1355,12 +1338,23 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
       if (useSweep) {
         const cutA = !fullLoop && p.startPlane && Math.abs(a - refA) < 1e-6, cutB = !fullLoop && p.endPlane && p.lenMode !== 'length' && Math.abs(b - refB) < 1e-6;
         const from = mb.idx.length;
-        const { rings, fallbacks } = buildSweep(ch, cutA ? Math.max(0, a - OVR) : a, cutB ? Math.min(L, b + OVR) : b, ctx, { info, legA, legB, maxLeg: Math.max(legA, legB), conv: p.convex, ripAmp, ripPeriod, maxStep, fullLoop, roundEnds: p.ends === 'round', planes: null });
+        const aa = cutA ? Math.max(0, a - OVR) : a, bb = cutB ? Math.min(L, b + OVR) : b;
+        // beyond the real edge (straight run-out to a picked flat) the bead is a straight extrusion of the last real section,
+        // cut by the metal it runs into (bend radius) - like a CAD weld body extruded to a face and trimmed by the part
+        const realLo = ch.ext0 || 0, realHi = L - (ch.ext1 || 0);
+        const runLo = aa < realLo - 1e-6 && b > realLo + 1e-6 ? realLo - aa : 0, runHi = bb > realHi + 1e-6 && a < realHi - 1e-6 ? bb - realHi : 0;
+        const { rings, fallbacks } = buildSweep(ch, runLo ? realLo : aa, runHi ? realHi : bb, ctx, { info, legA, legB, maxLeg: Math.max(legA, legB), conv: p.convex, ripAmp, ripPeriod, maxStep, fullLoop, roundEnds: p.ends === 'round', planes: null });
         stats.fallbacks = (stats.fallbacks || 0) + fallbacks; stats.rings = (stats.rings || 0) + rings.length;
         if (rings.length < 2) { errors.push('Weld too short to build'); continue; }
         mb.strip(rings.map((r) => r.ring), fullLoop);
-        if (!fullLoop) { mb.fan(rings[0].root, rings[0].ring); mb.fan(rings[rings.length - 1].root, rings[rings.length - 1].ring); }
-        if (closedSolid) {
+        const endDir = (hi) => { const n = ch.n, P = ch.pts, i = hi ? n - 1 : 0, j = hi ? n - 2 : 1; return new V(P[3 * i] - P[3 * j], P[3 * i + 1] - P[3 * j + 1], P[3 * i + 2] - P[3 * j + 2]).normalize(); };
+        const rl = rings[rings.length - 1];
+        // close the bead: both ends and both legs, so it is a solid body from every side (also with the parts hidden)
+        if (!fullLoop) {
+          if (runLo) runOutBlock(mb, rings[0], endDir(false), runLo, ctx, Math.max(legA, legB), true); else mb.fan(rings[0].root, rings[0].ring);
+          if (runHi) runOutBlock(mb, rl, endDir(true), runHi, ctx, Math.max(legA, legB), false); else mb.fan(rl.root, rl.ring);
+        }
+        {
           const runs = fullLoop ? [...rings, rings[0]] : rings;
           mb.strip(runs.map((r) => [r.ring[0], r.root])); mb.strip(runs.map((r) => [r.root, r.ring[N_SEG]]));
         }
@@ -1782,6 +1776,56 @@ export function solvePlaneExt(ch, pl, maxExt = 300) {
     if (dist < bd) { bd = dist; best = sv; }
   }
   return best;
+}
+
+
+// Straight extrusion of a bead section `r` (ring + root) along `dir` for up to `ext`, each column stopping where it enters the metal
+// (first ray hit), so the end takes the exact shape of the part surface (e.g. an inner bend radius). Closed: end surface + side walls.
+function runOutBlock(mb, r, dir, ext, ctx, maxLeg) {
+  const R = r.root, P0 = r.ring, SUB = 3, K = 10;
+  const P = [];
+  for (let j = 0; j < P0.length - 1; j++) for (let q = 0; q < SUB; q++) P.push(P0[j].clone().lerp(P0[j + 1], q / SUB));
+  P.push(P0[P0.length - 1].clone());
+  const c = R.clone(); for (const v of P) c.add(v); c.multiplyScalar(1 / (P.length + 1));
+  const eps = 0.002 * maxLeg + 0.005;
+  const height = (q) => {
+    if (!ctx.castRay) return ext;
+    const toC = c.clone().sub(q), l = toC.length();
+    const o = l > 2 * eps ? q.clone().addScaledVector(toC, eps / l) : q.clone();
+    const h = ctx.castRay(o, dir, ext + 1);
+    return h === null ? ext : Math.max(0, Math.min(ext, h));
+  };
+  const Q = [], T = [];
+  const tR = height(R);
+  for (let j = 0; j < P.length; j++) {
+    const qj = [R], tj = [tR];
+    for (let k = 1; k <= K; k++) { const q = R.clone().lerp(P[j], k / K); qj.push(q); tj.push(height(q)); }
+    Q.push(qj); T.push(tj);
+  }
+  const E = Q.map((qj, j) => qj.map((q, k) => mb.vert(q.clone().addScaledVector(dir, T[j][k]))));
+  const tri = (qa, qb, qc, ia, ib, ic) => {
+    const nrm = qb.clone().sub(qa).cross(qc.clone().sub(qa));
+    if (nrm.lengthSq() < 1e-16) return;
+    if (nrm.dot(dir) >= 0) mb.idx.push(ia, ib, ic); else mb.idx.push(ia, ic, ib);
+  };
+  for (let j = 0; j < P.length - 1; j++) for (let k = 0; k < K; k++) {
+    const a = Q[j][k], b = Q[j + 1][k], cc = Q[j + 1][k + 1], d = Q[j][k + 1];
+    tri(a, b, cc, E[j][k], E[j + 1][k], E[j + 1][k + 1]);
+    tri(a, cc, d, E[j][k], E[j + 1][k + 1], E[j][k + 1]);
+  }
+  // side walls along the section outline: root -> first toe, the ring, last toe -> root
+  const loop = [];
+  for (let k = 0; k <= K; k++) loop.push([0, k]);
+  for (let j = 1; j < P.length; j++) loop.push([j, K]);
+  for (let k = K - 1; k >= 0; k--) loop.push([P.length - 1, k]);
+  for (let i = 0; i + 1 < loop.length; i++) {
+    const [ja, ka] = loop[i], [jb, kb] = loop[i + 1];
+    const A = Q[ja][ka], B = Q[jb][kb], tA = T[ja][ka], tB = T[jb][kb];
+    if (tA < 1e-6 && tB < 1e-6) continue;
+    const a0 = mb.vert(A), b0 = mb.vert(B), a1 = mb.vert(A.clone().addScaledVector(dir, tA)), b1 = mb.vert(B.clone().addScaledVector(dir, tB));
+    const out = B.clone().sub(A).cross(dir).dot(A.clone().add(B).multiplyScalar(0.5).sub(c)) > 0;
+    if (out) mb.idx.push(a0, b0, b1, a0, b1, a1); else mb.idx.push(a0, b1, b0, a0, a1, b1);
+  }
 }
 
 // Straight continuation of a path by e0 before its start and e1 after its end (same normals / part as the end segment).
