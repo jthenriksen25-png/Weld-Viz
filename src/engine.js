@@ -1,6 +1,7 @@
 // Weld engine: sharp-edge extraction, edge chains, and weld bead generation.
 // Pure geometry (three.js math only) so it can be tested in Node.
 import * as THREE from 'three';
+import { flareNormals } from './facepair.js';
 
 const V = THREE.Vector3;
 
@@ -680,6 +681,8 @@ function nearestOnGraph(nodes, p) {
 
 // walk along a planar slice of a part surface, starting at p heading roughly along d0, for length len.
 // Sharp convex turns (going round the edge of a face) only let `wrapFrac` of the remaining leg continue.
+// a root gap up to this many legs is bridged: the mate-side leg starts on the mating part across the gap
+const GAP_MAX = 0.75;
 function walkSurface(nodes, p, d0, len, m, airN, wrapFrac, maxStart, reach) {
   reach = reach || ((q) => q.distanceTo(p));
   const cap = 2.5 * len;
@@ -931,7 +934,7 @@ function buildSweep(ch, a, b, ctx, P) {
   };
   const tolQ = Math.max(1e-6, (ctx.diag || 100) * 1e-6);
   const rad = 1.6 * maxLeg + 1;
-  let fallbacks = 0;
+  let fallbacks = 0, gap = 0;
   const sLo = ch.ext0 || 0, sHi = L - (ch.ext1 || 0);
   const profile = (sec, s) => {
     if (s > sHi + 1e-6 || s < sLo - 1e-6) {
@@ -956,8 +959,9 @@ function buildSweep(ch, a, b, ctx, P) {
         const gS = sliceGraph(segS, tolQ), gB = I.bPart === I.sPart ? gS : sliceGraph(segB, tolQ);
         const airS = proj(I.f.nS) || I.f.nS, airB = proj(I.nB || I.f.nM) || I.f.nM;
         const wS = walkSurface(gS, sec.R, dS, legA, m, airS, sec.wrap, 0.02 * maxLeg + tolQ * 10, sec.reachS);
-        const wB = wS && walkSurface(gB, sec.R, dB, legB, m, airB, sec.wrap, 0.2 * maxLeg, sec.reachB);
+        const wB = wS && walkSurface(gB, sec.R, dB, legB, m, airB, sec.wrap, GAP_MAX * maxLeg, sec.reachB);
         if (globalThis.__dbgSweep) dbgW = { tg: wS && [wS.tgt, wS.rToe], S: wS && wS.pts.map((v) => v.toArray().map((x) => +x.toFixed(2))), B: wB && wB.toe.toArray().map((x) => +x.toFixed(2)), nS: gS.length };
+        if (wB) gap = Math.max(gap, wB.pts[0].distanceTo(sec.R));
         if (wS && wB && wS.walked > 1e-6 * maxLeg + 0 && wB.walked > 0.05 * legB) {
           r = hullRing(sec.R, wS, wB, m, dS.clone().add(dB), conv, ripAmp, phase, maxLeg, N_SEG);
         }
@@ -1136,7 +1140,7 @@ function buildSweep(ch, a, b, ctx, P) {
     };
     trim(P.planes.start, true); trim(P.planes.end, false);
   }
-  return { rings, fallbacks };
+  return { rings, fallbacks, gap };
 }
 
 /* ------------------------------------------------------------------ *
@@ -1159,6 +1163,28 @@ function lenPerDeg(ch) {
   return (R * Math.PI) / 180;
 }
 
+// length with no part against the edge at its start and at its end (outside corner of a plate overhanging the mating part)
+function freeEnds(ch, ctx, maxD) {
+  const L = ch.length, n = Math.min(400, Math.max(8, Math.ceil(L / 0.5)));
+  // mated: a part lies across from the edge here (its nearest point is beside the edge, not off past its end)
+  const matedAt = (sm, q) => { const h = ctx.nearestNormal(q, partOf(ch, sm.seg), maxD); return !!h && (!h.pt || Math.abs(h.pt.clone().sub(q).dot(sm.t)) < 0.25 + 0.15 * h.d); };
+  const mated = [];
+  for (let k = 0; k <= n; k++) {
+    const s = Math.min(L - 1e-6, Math.max(1e-6, (L * k) / n)), sm = sampleAt(ch, s);
+    const bis = sm.nl.clone().add(sm.nr);
+    const q = sm.p.clone().addScaledVector(bis.lengthSq() > 1e-6 ? bis.normalize() : sm.nl, 0.2);
+    mated.push(matedAt(sm, q));
+  }
+  const i0 = mated.indexOf(true), i1 = mated.lastIndexOf(true);
+  if (i0 < 0) return null;
+  // refine each boundary by bisection
+  const at = (s) => { const sm = sampleAt(ch, s), bis = sm.nl.clone().add(sm.nr); const q = sm.p.clone().addScaledVector(bis.lengthSq() > 1e-6 ? bis.normalize() : sm.nl, 0.2); return matedAt(sm, q); };
+  const edge = (sOut, sIn) => { for (let it = 0; it < 12; it++) { const md = (sOut + sIn) / 2; if (at(md)) sIn = md; else sOut = md; } return sIn; };
+  const a = i0 > 0 ? edge((L * (i0 - 1)) / n, (L * i0) / n) : 0;
+  const b = i1 < n ? edge((L * (i1 + 1)) / n, (L * i1) / n) : L;
+  return [a, L - b];
+}
+
 export function buildWeld(weld, chainsIn, ctx = {}) {
   const p = weld.params, type = weld.type;
   const mb = new MeshBuilder();
@@ -1170,17 +1196,28 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
   const eps = 0.05;
   const closedSolid = !!ctx.closed;
 
-  const legA = p.leg1, legB = p.equal ? p.leg1 : p.leg2, maxLegAll = Math.max(legA, legB, 0.1);
-  const sizeRef = type === 'groove' ? p.width : type === 'plug' ? 10 : Math.max(legA, legB);
+  const legA0 = p.leg1, legB0 = p.equal ? p.leg1 : p.leg2, maxLegAll = Math.max(legA0, legB0, 0.1);
+  const sizeRef = type === 'groove' ? p.width : type === 'plug' ? 10 : Math.max(legA0, legB0);
   const ripPeriod = Math.max(1.5, sizeRef * 0.9);
   const ripAmp = p.ripple ? 0.1 : 0;
   const maxStep = p.ripple ? ripPeriod / 6 : 0;
-  const maxD = Math.max(2, 0.4 * sizeRef);
+  // how far the mating part may be from the edge (root gap) and still count as welded to it
+  const maxD = Math.max(2, type === 'groove' || type === 'plug' ? 0.4 * sizeRef : (GAP_MAX + 0.05) * sizeRef);
 
   // plug/slot: the edges of one hole may come as several pieces (e.g. a slot = 2 lines + 2 arcs) – join them into the loop
   const paths = type !== 'plug' && weld.link === false ? chainsIn : mergeChains(chainsIn);
 
-  for (const chain of paths) {
+  for (const chain0 of paths) {
+    // flare weld (pipe / round bar / bend radius against another face): the curved faces are replaced by chord planes
+    // to the toes; Flip puts the bead on the other side of the contact line
+    let chain = chain0, fl = null;
+    if (chain0.flare && type !== 'plug') {
+      chain = { ...chain0, nL: new Float32Array(chain0.nL), nR: new Float32Array(chain0.nR), _rev: null };
+      fl = flareNormals(chain, legA0, legB0, !!weld.flip);
+      finalizeChain(chain);
+    }
+    const legA = fl ? fl.legA : legA0, legB = fl ? fl.legB : legB0, flip = !!weld.flip && !fl;
+    if (fl) stats.legMax = Math.max(stats.legMax || 0, fl.legA, fl.legB);
     if (type === 'plug') { buildPlug(chain, p, weld, ctx, mb, dims, errors, stats, dimOff, closedSolid); continue; }
 
     const grooveLike = type === 'groove' || (!!chain.butt && (type === 'stitch' || type === 'tack'));
@@ -1226,7 +1263,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
     }
     let mating = sideAbs;
     if (weld.reverse) mating = mating === 'L' ? 'R' : 'L';
-    if (weld.flip) mating = mating === 'L' ? 'R' : 'L';
+    if (flip) mating = mating === 'L' ? 'R' : 'L';
 
     let ch = weld.reverse ? getReversed(chain) : chain;
     // flat-face start/stop: if the edge stops short of the picked flat (bend radius in between) continue it straight
@@ -1247,6 +1284,14 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
     if (!(p.endPlane && p.lenMode !== 'length')) refB = p.endDim && p.lenMode !== 'length' ? solveDimS(ch, p.endDim) : p.endRef ? projectToPath(ch, new V(...p.endRef)) : L;
     if (refA === null) { errors.push('The weld start never reaches the flat face you picked – pick another face or remove it'); refA = 0; }
     if (refB === null) { errors.push('The weld end never reaches the flat face you picked – pick another face or remove it'); refB = L; }
+    if (!grooveLike && ctx.nearestNormal && !chain.virtual && !ch.closed) {
+      // the weld stops where the mating part ends: a stretch at either end with nothing against it is not welded
+      const fr = freeEnds(ch, ctx, maxD);
+      if (fr && fr[0] + fr[1] < L - 1e-3) {
+        if (!p.startPlane && fr[0] > 0.5 && refA < fr[0]) { stats.trimmed = (stats.trimmed || 0) + fr[0] - refA; refA = fr[0]; }
+        if (!(p.endPlane && p.lenMode !== 'length') && fr[1] > 0.5 && refB > L - fr[1]) { stats.trimmed = (stats.trimmed || 0) + refB - (L - fr[1]); refB = L - fr[1]; }
+      }
+    }
     let { intervals, s0, s1 } = computeIntervals(type, p, L, refA, refB);
     if (p.angular && (type === 'stitch' || (type === 'groove' && p.stitch))) {
       // spacing / start given in degrees around a round feature
@@ -1299,7 +1344,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
             nB = hit.n; bPart = hit.part;
             const dL = segFrame(ch, i, 'R').nM.dot(nB), dR = segFrame(ch, i, 'L').nM.dot(nB);
             let m2 = dL > dR ? 'L' : 'R';
-            if (weld.flip) m2 = m2 === 'L' ? 'R' : 'L';
+            if (flip) m2 = m2 === 'L' ? 'R' : 'L';
             f = segFrame(ch, i, m2);
           }
         }
@@ -1322,7 +1367,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
       }
       if (free > 0.98 * ch.length) { errors.push('Nothing is welded to this edge – pick an edge where two parts meet (or use ▱ Between 2 faces)'); continue; }
     }
-    if (grooveLike && ctx.isInside && (weld.flip || weld.reverse)) {
+    if (grooveLike && ctx.isInside && (flip || weld.reverse)) {
       // never put a cap on a face that is buried against another part
       let buried = 0;
       for (const fr of [0.25, 0.5, 0.75]) {
@@ -1343,7 +1388,8 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
         // cut by the metal it runs into (bend radius) - like a CAD weld body extruded to a face and trimmed by the part
         const realLo = ch.ext0 || 0, realHi = L - (ch.ext1 || 0);
         const runLo = aa < realLo - 1e-6 && b > realLo + 1e-6 ? realLo - aa : 0, runHi = bb > realHi + 1e-6 && a < realHi - 1e-6 ? bb - realHi : 0;
-        const { rings, fallbacks } = buildSweep(ch, runLo ? realLo : aa, runHi ? realHi : bb, ctx, { info, legA, legB, maxLeg: Math.max(legA, legB), conv: p.convex, ripAmp, ripPeriod, maxStep, fullLoop, roundEnds: p.ends === 'round', planes: null });
+        const { rings, fallbacks, gap } = buildSweep(ch, runLo ? realLo : aa, runHi ? realHi : bb, ctx, { info, legA, legB, maxLeg: Math.max(legA, legB), conv: p.convex, ripAmp, ripPeriod, maxStep, fullLoop, roundEnds: p.ends === 'round', planes: null });
+        if (gap > 0.25) stats.gap = Math.max(stats.gap || 0, gap);
         stats.fallbacks = (stats.fallbacks || 0) + fallbacks; stats.rings = (stats.rings || 0) + rings.length;
         if (rings.length < 2) { errors.push('Weld too short to build'); continue; }
         mb.strip(rings.map((r) => r.ring), fullLoop);
@@ -1373,7 +1419,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
         if (hi - lo < 1e-6) continue;
         let f = segFrame(ch, i, mating);
         let nB = null;
-        if (!grooveLike && ctx.nearestNormal) {
+        if (!grooveLike && ctx.nearestNormal && !fl) {
           const mid = f.p0.clone().addScaledVector(f.t, (lo + hi) / 2 - ch.cum[i]);
           const bis = f.nM.clone().add(f.nS);
           const q = mid.addScaledVector(bis.lengthSq() > 1e-6 ? bis.normalize() : f.nS, 0.2);
@@ -1384,17 +1430,17 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
             // points most along the mating normal carries the bead); Flip swaps to the other face
             const dL = segFrame(ch, i, 'R').nM.dot(nB), dR = segFrame(ch, i, 'L').nM.dot(nB);
             let m2 = dL > dR ? 'L' : 'R';
-            if (weld.flip) m2 = m2 === 'L' ? 'R' : 'L';
+            if (flip) m2 = m2 === 'L' ? 'R' : 'L';
             f = segFrame(ch, i, m2);
           }
         }
-        const useTrim = p.trim && ctx.sDist && !grooveLike;
+        const useTrim = p.trim && ctx.sDist && !grooveLike && !fl; // flare legs run along chords inside the round part: no surface check
         const pi_ = partOf(ch, i), tol = Math.max(0.02, (ctx.diag || 100) * 1e-5);
         const chk = useTrim ? { wrap: ctx.sNormal ? (q) => ctx.sNormal(q, pi_) : null, sOK: (q) => ctx.sDist(q, pi_) <= tol, bOK: nB ? (q) => ctx.bDist(q, pi_) <= tol : null } : null;
         const ringAt = (s) => {
           const P = f.p0.clone().addScaledVector(f.t, s - ch.cum[i]);
           const phase = ((s - a) / ripPeriod) * Math.PI * 2;
-          return grooveLike ? grooveRing(P, f, gW, gH, ripAmp, phase) : filletRing(P, f, nB, legA, legB, p.convex, ripAmp, phase, chk);
+          return grooveLike ? grooveRing(P, f, gW, gH, ripAmp, phase) : filletRing(P, f, nB, legA, legB, fl ? 0.35 * p.convex : p.convex, ripAmp, phase, chk);
         };
         const sv = [lo];
         if (maxStep) { const k = Math.ceil((hi - lo) / maxStep); for (let m = 1; m < k; m++) sv.push(lo + ((hi - lo) * m) / k); }

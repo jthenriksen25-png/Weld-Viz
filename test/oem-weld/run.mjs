@@ -17,10 +17,10 @@ for (const cs of CASES) {
   const keyLen = await pg.evaluate((k) => k.reduce((a, x) => a + __weld.S.chainsByKey.get(x).length, 0), keys);
   await pg.evaluate(([t, k, p, o]) => __T.start(t, k, p, o), [cs.type, keys, cs.params || {}, cs.opts || {}]);
   const notes = [];
-  const clickAt = async (p, dir) => { await pg.evaluate(([p, d]) => __T.look(p, d), [p, dir]); await pg.waitForTimeout(150); const [x, y] = await pg.evaluate((p) => __T.screen(p), p); await pg.mouse.move(x, y); await pg.waitForTimeout(60); await pg.mouse.click(x, y); await pg.waitForTimeout(250); };
+  const clickAt = async (p, dir, dist) => { await pg.evaluate(([p, d, r]) => __T.look(p, d, r || 250), [p, dir, dist]); await pg.waitForTimeout(150); const [x, y] = await pg.evaluate((p) => __T.screen(p), p); await pg.mouse.move(x, y); await pg.waitForTimeout(60); await pg.mouse.click(x, y); await pg.waitForTimeout(250); };
   if (cs.face) {
     await pg.evaluate(() => { __weld.S.facePick = { step: 1 }; });
-    for (const [, p, d] of cs.face) await clickAt(p, d);
+    for (const [, p, d, r] of cs.face) await clickAt(p, d, r);
     const st = await pg.evaluate(() => ({ fp: !!__weld.S.facePick, keys: __weld.S.editing.weld.chainKeys.slice(), type: __weld.S.editing.weld.type }));
     if (!st.keys.length) notes.push('face pair made no weld line');
     if (st.type !== cs.type) notes.push('weld type switched to ' + st.type);
@@ -40,6 +40,7 @@ for (const cs of CASES) {
       if (r.spikeLegs > 2.5) fails.push(`spike ${r.spikeMax} mm (${r.spikeLegs} legs) from the weld line`);
       if (r.deepInMetalPct > 2) fails.push(`${r.deepInMetalPct}% of bead deep inside metal`);
       if (r.openOffMetal) fails.push(`bead has ${r.openOffMetal} open edges away from the metal (visible hole)`);
+      if (r.gapBad && r.type !== 'groove' && r.type !== 'plug') fails.push(`bead does not reach the mating part across the gap at ${r.gapBad}/${r.gapPts} root points (max ${r.gapMax} mm)`);
       if (r.nonManifold) fails.push(`${r.nonManifold} non-manifold edges`);
       if (e.pieces != null) { const [lo, hi] = Array.isArray(e.pieces) ? e.pieces : [e.pieces, e.pieces]; if (r.pieces < lo || r.pieces > hi) fails.push(`pieces ${r.pieces}, expected ${lo === hi ? lo : lo + '-' + hi}`); }
       const el = e.len === 'keys' ? keyLen : e.len; if (el != null && r.len != null && Math.abs(r.len - el) > (e.lenTol || 0.03) * el + 0.5) fails.push(`length ${r.len}, expected ${el.toFixed(1)}`);
@@ -49,11 +50,12 @@ for (const cs of CASES) {
   fails.push(...notes);
   r.pass = !fails.length; r.fails = fails;
   // screenshot looking at the bead
-  if (r.bb) { const c = r.bb[0].map((v, i) => (v + r.bb[1][i]) / 2), sz = Math.max(...r.bb[1].map((v, i) => v - r.bb[0][i]), 30);
-    await pg.evaluate(([c, d, v]) => __T.look(c, v, d), [c, sz * 1.3 + 40, cs.view || [0.55, -0.6, 0.58]]); await pg.waitForTimeout(200); await pg.screenshot({ path: OUT + cs.id + '.png' });
+  if (r.bb) { const c = process.env.AT ? process.env.AT.split(',').map(Number) : r.bb[0].map((v, i) => (v + r.bb[1][i]) / 2), sz = Math.max(...r.bb[1].map((v, i) => v - r.bb[0][i]), 30);
+    await pg.evaluate(([c, d, v]) => __T.look(c, v, d), [c, sz * (+process.env.ZOOM || 1.3) + 40, process.env.VIEW ? process.env.VIEW.split(',').map(Number) : cs.view || [0.55, -0.6, 0.58]]); await pg.waitForTimeout(200); await pg.screenshot({ path: OUT + cs.id + '.png' });
     if (process.env.CLOSE) { const vs = [[0.2, -0.9, 0.4], [-0.6, 0.3, 0.75], [0.7, 0.7, -0.2], [0, 0, 1]]; for (let i = 0; i < vs.length; i++) { await pg.evaluate(([c, d, v]) => __T.look(c, v, d), [c, sz * (+process.env.CLOSE) + 15, vs[i]]); await pg.waitForTimeout(150); await pg.screenshot({ path: OUT + cs.id + '_c' + i + '.png', clip: { x: 250, y: 80, width: 900, height: 740 } }); } } }
+  if (process.env.SECTION) { const [ax, v] = process.env.SECTION.split(',').map(Number); r.section = await pg.evaluate(([a, v]) => __T.section(a, v), [ax, v]); }
   results.push(r);
-  console.log((r.pass ? 'PASS ' : 'FAIL ') + cs.id + ' ' + cs.what + (r.pass ? '' : '\n      - ' + fails.join('\n      - ')) + `\n      [len ${r.len} pieces ${r.pieces} spike ${r.spikeLegs}L deep ${r.deepInMetalPct}% open ${r.openEdges}(off-metal ${r.openOffMetal}) ${r.ms}ms keys ${r.keys}]`);
+  console.log((r.pass ? 'PASS ' : 'FAIL ') + cs.id + ' ' + cs.what + (r.pass ? '' : '\n      - ' + fails.join('\n      - ')) + `\n      [len ${r.len} pieces ${r.pieces} spike ${r.spikeLegs}L deep ${r.deepInMetalPct}% open ${r.openEdges}(off-metal ${r.openOffMetal}) gap ${r.gapBad}/${r.gapPts} ${r.ms}ms keys ${r.keys}]`);
 }
 fs.writeFileSync(OUT + 'results.json', JSON.stringify(results, null, 1));
 console.log(`${results.filter((r) => r.pass).length}/${results.length} passed`);
