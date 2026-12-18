@@ -1,6 +1,6 @@
 {
   "name": "weldviz",
-  "version": "2.0.9",
+  "version": "2.0.10",
   "description": "WeldViz - single-file browser tool to visualize welds on STEP assemblies",
   "scripts": {
     "build": "node build.mjs",

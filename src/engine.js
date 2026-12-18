@@ -324,6 +324,19 @@ class MeshBuilder {
       const q = poly.filter((x, k) => x !== poly[(k + 1) % poly.length]);
       for (let k = 1; k + 1 < q.length; k++) this.idx.push(q[0], q[k], q[k + 1]);
     }
+    // close the cut: the bead cross-section lying in the plane becomes an end cap (otherwise the cut end is hollow)
+    const on = new Set();
+    for (let t = from; t < this.idx.length; t++) { const k = this.idx[t]; if (Math.abs(sd(k)) < 1e-5) on.add(k); }
+    if (on.size >= 3) {
+      const ids = [...on], c = new V();
+      for (const k of ids) c.add(new V(P[3 * k], P[3 * k + 1], P[3 * k + 2]));
+      c.multiplyScalar(1 / ids.length);
+      const ref = Math.abs(n.x) < 0.9 ? new V(1, 0, 0) : new V(0, 1, 0), u = new V().crossVectors(n, ref).normalize(), w = new V().crossVectors(n, u);
+      const ang = (k) => { const dx = P[3 * k] - c.x, dy = P[3 * k + 1] - c.y, dz = P[3 * k + 2] - c.z; return Math.atan2(dx * w.x + dy * w.y + dz * w.z, dx * u.x + dy * u.y + dz * u.z); };
+      ids.sort((a, b) => ang(a) - ang(b));
+      const ci = P.length / 3; P.push(c.x, c.y, c.z);
+      for (let k = 0; k < ids.length; k++) this.idx.push(ci, ids[k], ids[(k + 1) % ids.length]);   // counter-clockwise about +n = faces outward (+n is the removed side)
+    }
   }
   geometry() {
     if (this.clipped) {   // drop the points that clip() cut away
@@ -925,23 +938,28 @@ function buildSweep(ch, a, b, ctx, P) {
       // beyond the real edge (straight run-out to a picked flat): repeat the last real section, moved along the tangent
       const sb = s > sHi ? sHi - 0.02 * maxLeg : sLo + 0.02 * maxLeg, sc = section(sb), r0 = profile0(sc, sb);
       if (!r0) return null;
-      const mm = s > sHi ? ch.march1 : ch.march0;
-      if (mm) {
-        // follow the bend: rotate the last real section about the bend axis and place it on the surface path
-        const dd = s > sHi ? s - sHi : sLo - s, pts = mm.pts;
-        let k = 1; while (k < pts.length - 1 && pts[k].d < dd) k++;
-        const A = pts[k - 1], B = pts[k], u = B.d > A.d ? Math.max(0, Math.min(1, (dd - A.d) / (B.d - A.d))) : 0;
-        const P = A.P.clone().lerp(B.P, u), q = A.q.clone().slerp(B.q, u);
-        // the march started at the real end; the section was cut 0.02*maxLeg inside, so shift by that much first
-        const R0 = r0.root;
-        const place = (v) => v.clone().sub(R0).applyQuaternion(q).add(P);
-        return { ring: r0.ring.map(place), root: P.clone() };
+      const dist = s - sb, dir = sc.m.clone().multiplyScalar(Math.sign(dist));
+      // every bead point runs straight until it meets the metal (bend radius) and stops there, so the end of the run-out takes the
+      // shape of the part surface, like a bead extruded to a face and cut by the bend
+      const key = s > sHi ? 'hi' : 'lo';
+      let hit = runOutHits[key];
+      if (!hit) {
+        const cen = r0.ring.reduce((a, v) => a.add(v), new V()).multiplyScalar(1 / r0.ring.length);
+        hit = r0.ring.map((v) => {
+          if (!ctx.castRay || !ctx.isInside) return Infinity;
+          const o = v.clone().add(cen.clone().sub(v).normalize().multiplyScalar(0.05 * maxLeg + 0.05));
+          if (ctx.isInside(o)) return 0;
+          const h = ctx.castRay(o, dir, 300);
+          return h === null ? Infinity : h;
+        });
+        runOutHits[key] = hit;
       }
-      const d = sc.m.clone().multiplyScalar(s - sb);
-      return { ring: r0.ring.map((v) => v.clone().add(d)), root: r0.root.clone().add(d) };
+      const ad = Math.abs(dist);
+      return { ring: r0.ring.map((v, j) => v.clone().addScaledVector(dir, Math.min(ad, hit[j]))), root: r0.root.clone().addScaledVector(dir, ad) };
     }
     return profile0(sec, s);
   };
+  const runOutHits = {};
   const profile0 = (sec, s) => {
     const I = info[sec.seg], m = sec.m;
     const phase = ((s - a) / ripPeriod) * Math.PI * 2;
@@ -1229,36 +1247,14 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
 
     let ch = weld.reverse ? getReversed(chain) : chain;
     // flat-face start/stop: if the edge stops short of the picked flat (bend radius in between) continue it straight
-    let refA = null, refB = null, marches = [], ovrA = 0, ovrB = 0;
+    let refA = null, refB = null;
     const OVR = 3 * maxLegAll;
     if (p.startPlane || p.endPlane) {
-      let sA0 = p.startPlane ? solvePlaneExt(ch, p.startPlane) : null;
-      let sB0 = p.endPlane && p.lenMode !== 'length' ? solvePlaneExt(ch, p.endPlane) : null;
-      // when the path has to leave the edge to reach the plane (bend radius), follow the metal surface instead of going straight
-      const marchFor = (sx, pl) => {
-        if (sx === null || !(sx > ch.length + 1e-6 || sx < -1e-6) || ch.closed) return null;
-        const end = sx > 0 ? 1 : 0, i = end ? ch.segN - 1 : 0, sg = partOf(ch, i);
-        const smp = sampleAt(ch, end ? ch.length : 0);
-        const d = new V(ch.pts[3 * (i + 1)] - ch.pts[3 * i], ch.pts[3 * (i + 1) + 1] - ch.pts[3 * i + 1], ch.pts[3 * (i + 1) + 2] - ch.pts[3 * i + 2]).normalize();
-        if (!end) d.negate();
-        const nb = ctx.nearestNormal ? ctx.nearestNormal(smp.p.clone().addScaledVector(d, -0.05), sg, 0.5) : null;
-        const cand = nb && nb.part !== sg ? [nb.part, sg] : [sg];
-        for (const pi of cand) {
-          const m = marchSurface(ctx, smp.p, d, pi, 300, Math.max(0.4, 0.25 * maxLegAll), pl, OVR);
-          if (m && m.dCross !== null) return { end, m, sx: end ? ch.length + m.dCross : -m.dCross, ovr: m.pts[m.pts.length - 1].d - m.dCross };
-        }
-        return null;
-      };
-      const mA = p.startPlane ? marchFor(sA0, p.startPlane) : null, mB = p.endPlane && sB0 !== null ? marchFor(sB0, p.endPlane) : null;
-      ovrA = mA ? mA.ovr : OVR; ovrB = mB ? mB.ovr : OVR;
-      if (mA) sA0 = mA.sx; if (mB) sB0 = mB.sx;
-      marches = [mA, mB].filter(Boolean);
+      const sA0 = p.startPlane ? solvePlaneExt(ch, p.startPlane) : null;
+      const sB0 = p.endPlane && p.lenMode !== 'length' ? solvePlaneExt(ch, p.endPlane) : null;
       // run the bead OVR past the face, then cut it exactly on the face's plane (extrude-to-face); never move bead points
-      const e0 = Math.max(0, -Math.min(sA0 ?? 0, sB0 ?? 0)) + (sA0 !== null ? ovrA : 0), e1 = Math.max(0, Math.max(sA0 ?? 0, sB0 ?? 0) - ch.length) + (sB0 !== null ? ovrB : 0);
-      if (e0 > 1e-6 || e1 > 1e-6) {
-        ch = extendChain(ch, e0, e1);
-        for (const mm of marches) ch['march' + mm.end] = mm.m;
-      }
+      const e0 = Math.max(0, -Math.min(sA0 ?? 0, sB0 ?? 0)) + (sA0 !== null ? OVR : 0), e1 = Math.max(0, Math.max(sA0 ?? 0, sB0 ?? 0) - ch.length) + (sB0 !== null ? OVR : 0);
+      if (e0 > 1e-6 || e1 > 1e-6) ch = extendChain(ch, e0, e1);
       refA = sA0 === null ? null : sA0 + e0; refB = sB0 === null ? null : sB0 + e0;
       if (p.startPlane && refA !== null) refA = Math.max(0, Math.min(ch.length, refA));
       if (p.endPlane && refB !== null) refB = Math.max(0, Math.min(ch.length, refB));
@@ -1359,7 +1355,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
       if (useSweep) {
         const cutA = !fullLoop && p.startPlane && Math.abs(a - refA) < 1e-6, cutB = !fullLoop && p.endPlane && p.lenMode !== 'length' && Math.abs(b - refB) < 1e-6;
         const from = mb.idx.length;
-        const { rings, fallbacks } = buildSweep(ch, cutA ? Math.max(0, a - ovrA) : a, cutB ? Math.min(L, b + ovrB) : b, ctx, { info, legA, legB, maxLeg: Math.max(legA, legB), conv: p.convex, ripAmp, ripPeriod, maxStep, fullLoop, roundEnds: p.ends === 'round', planes: null });
+        const { rings, fallbacks } = buildSweep(ch, cutA ? Math.max(0, a - OVR) : a, cutB ? Math.min(L, b + OVR) : b, ctx, { info, legA, legB, maxLeg: Math.max(legA, legB), conv: p.convex, ripAmp, ripPeriod, maxStep, fullLoop, roundEnds: p.ends === 'round', planes: null });
         stats.fallbacks = (stats.fallbacks || 0) + fallbacks; stats.rings = (stats.rings || 0) + rings.length;
         if (rings.length < 2) { errors.push('Weld too short to build'); continue; }
         mb.strip(rings.map((r) => r.ring), fullLoop);
@@ -1372,8 +1368,8 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
           const n = new V(...pl.n), p0 = new V(...pl.p0), side = Math.sign(sampleAt(ch, sOut).p.sub(p0).dot(n) - sampleAt(ch, sRef).p.sub(p0).dot(n));
           if (side) mb.clip(from, n.multiplyScalar(side), p0);
         };
-        if (cutA) clip(p.startPlane, a, Math.max(0, a - ovrA));
-        if (cutB) clip(p.endPlane, b, Math.min(L, b + ovrB));
+        if (cutA) clip(p.startPlane, a, Math.max(0, a - OVR));
+        if (cutB) clip(p.endPlane, b, Math.min(L, b + OVR));
         stats.count++; stats.totalLen += b - a;
         continue;
       }
@@ -1786,43 +1782,6 @@ export function solvePlaneExt(ch, pl, maxExt = 300) {
     if (dist < bd) { bd = dist; best = sv; }
   }
   return best;
-}
-
-
-// Walk along the metal surface (e.g. around a sheet-metal bend radius) from P0 in direction t0, staying on part `pi`.
-// Returns samples {d (arc length), P, q (rotation taking t0 to the local tangent)} and dCross = arc length where the path
-// meets `plane` (null if it never does within maxLen). Samples run on to dCross + extra.
-export function marchSurface(ctx, P0, t0, pi, maxLen, h, plane, extra) {
-  if (!ctx.snapPart || !ctx.sNormal || pi == null) return null;
-  const N = plane ? new V(...plane.n).normalize() : null, Q0 = plane ? new V(...plane.p0) : null;
-  const sg0 = plane ? N.dot(P0.clone().sub(Q0)) : 0;
-  if (plane && Math.abs(sg0) < 1e-6) return null;
-  const tol = 0.05 * h * 4;
-  let n0 = ctx.sNormal(P0, pi); if (!n0) return null;
-  const w = new V().crossVectors(t0, n0); if (w.lengthSq() < 1e-8) return null; w.normalize();
-  const out = [{ d: 0, P: P0.clone(), q: new THREE.Quaternion() }];
-  let p = P0.clone(), t = t0.clone(), d = 0, dCross = null, dEnd = maxLen;
-  while (d < dEnd) {
-    const p1 = p.clone().addScaledVector(t, h);
-    const sn = ctx.snapPart(p1, pi);
-    if (!sn) return null;
-    sn.addScaledVector(w, -w.dot(sn.clone().sub(p1)));   // never drift sideways along the bend axis
-    const c = sn.clone().sub(p), l = c.length();
-    if (l < 1e-9) return null;
-    const t1 = c.divideScalar(l);
-    const dPrev = d; d += l;
-    if (plane && dCross === null) {
-      const dd0 = sg0 * N.dot(p.clone().sub(Q0)), dd1 = sg0 * N.dot(sn.clone().sub(Q0));
-      if (dd1 <= tol) {
-        dCross = dPrev + (dd0 - dd1 > 1e-9 ? l * Math.max(0, Math.min(1, (dd0 - tol) / (dd0 - dd1))) : l);
-        // run-out past the plane so the exact cut has material to cut: none when the path meets the plane tangentially (it ends there), else sized by the crossing angle
-        const cs = Math.abs(t1.dot(N)); dEnd = dCross + (cs < 0.15 ? 0 : Math.min(extra, (extra / 2) / cs));
-      }
-    }
-    p = sn; t = t1;
-    out.push({ d, P: p.clone(), q: new THREE.Quaternion().setFromUnitVectors(t0, t) });
-  }
-  return { pts: out, dCross };
 }
 
 // Straight continuation of a path by e0 before its start and e1 after its end (same normals / part as the end segment).
