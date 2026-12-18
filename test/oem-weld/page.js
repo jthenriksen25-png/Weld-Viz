@@ -42,7 +42,7 @@ T.build = () => {
     const p = [pa[3*i], pa[3*i+1], pa[3*i+2]];
     let d = 1e9; for (const q of root) { const e = Math.hypot(p[0]-q[0], p[1]-q[1], p[2]-q[2]); if (e < d) d = e; }
     // distance to the polyline is <= distance to its points; root polylines are dense enough at curves, coarse on lines -> use segment distance
-    if (d > 2.5 * maxLeg) { let ds = 1e9; for (const k of w.chainKeys) { const P = pts(S.chainsByKey.get(k)); const cl = S.chainsByKey.get(k).closed; for (let j = 0; j + 1 < P.length + (cl ? 1 : 0); j++) { const A = P[j], B = P[(j+1) % P.length]; const ab = [B[0]-A[0], B[1]-A[1], B[2]-A[2]], ap = [p[0]-A[0], p[1]-A[1], p[2]-A[2]]; const l2 = ab[0]**2+ab[1]**2+ab[2]**2 || 1; const u = Math.max(0, Math.min(1, (ap[0]*ab[0]+ap[1]*ab[1]+ap[2]*ab[2]) / l2)); const e = Math.hypot(ap[0]-u*ab[0], ap[1]-u*ab[1], ap[2]-u*ab[2]); if (e < ds) ds = e; } } d = ds; }
+    if (d > 1.0 * maxLeg) { let ds = 1e9; for (const k of w.chainKeys) { const P = pts(S.chainsByKey.get(k)); const cl = S.chainsByKey.get(k).closed; for (let j = 0; j + 1 < P.length + (cl ? 1 : 0); j++) { const A = P[j], B = P[(j+1) % P.length]; const ab = [B[0]-A[0], B[1]-A[1], B[2]-A[2]], ap = [p[0]-A[0], p[1]-A[1], p[2]-A[2]]; const l2 = ab[0]**2+ab[1]**2+ab[2]**2 || 1; const u = Math.max(0, Math.min(1, (ap[0]*ab[0]+ap[1]*ab[1]+ap[2]*ab[2]) / l2)); const e = Math.hypot(ap[0]-u*ab[0], ap[1]-u*ab[1], ap[2]-u*ab[2]); if (e < ds) ds = e; } } d = ds; }
     if (d > spike) spike = d; if (d > 2.5 * maxLeg) far++;
     const V3 = V().set(...p);
     if (ctx.isInside(V3)) { let sd = 1e9; for (let pi = 0; pi < S.parts.length; pi++) sd = Math.min(sd, T.distTo(pi, p)); if (sd > 0.3 * maxLeg) deep++; }
@@ -53,13 +53,17 @@ T.build = () => {
   const E = new Map(); const nT = (idx ? idx.length : nV) / 3; let degen = 0;
   for (let t = 0; t < nT; t++) { const a = vid[idx ? idx[3*t] : 3*t], b = vid[idx ? idx[3*t+1] : 3*t+1], cc = vid[idx ? idx[3*t+2] : 3*t+2]; if (a === b || b === cc || a === cc) { degen++; continue; }
     for (const [u, v] of [[a, b], [b, cc], [cc, a]]) { const k = u < v ? u + '_' + v : v + '_' + u; E.set(k, (E.get(k) || 0) + 1); } }
-  let open = 0, nonman = 0; for (const n of E.values()) { if (n === 1) open++; else if (n > 2) nonman++; }
+  let open = 0, nonman = 0; const openMid = []; const P3 = []; for (const [k2, i2] of id) P3[i2] = k2.split(',').map((v) => v / 1e3);
+  for (const [k2, n] of E) { if (n === 1) { open++; const [u, v] = k2.split('_').map(Number); openMid.push([(P3[u][0]+P3[v][0])/2, (P3[u][1]+P3[v][1])/2, (P3[u][2]+P3[v][2])/2]); } else if (n > 2) nonman++; }
+  // where are the open edges: on the metal-contact (root) faces, or at the bead ends? report how many lie within 0.6 mm of a part surface
+  let openOnMetal = 0; for (const m of openMid) { let sd = 1e9; for (let pi = 0; pi < S.parts.length; pi++) sd = Math.min(sd, T.distTo(pi, m)); if (sd < 0.6) openOnMetal++; }
+  T.lastOpen = openMid;
   // connected components (pieces)
   const par = new Int32Array(id.size).map((_, i) => i); const fd = (x) => { while (par[x] !== x) x = par[x] = par[par[x]]; return x; };
   for (let t = 0; t < nT; t++) { const a = vid[idx ? idx[3*t] : 3*t], b = vid[idx ? idx[3*t+1] : 3*t+1], cc = vid[idx ? idx[3*t+2] : 3*t+2]; par[fd(a)] = fd(b); par[fd(b)] = fd(cc); }
   const roots = new Set(); for (let t = 0; t < nT; t++) roots.add(fd(vid[idx ? idx[3*t] : 3*t]));
   g.computeBoundingBox();
-  Object.assign(out, { mesh: true, tris: nT, nan, spikeMax: +spike.toFixed(1), spikeLegs: +(spike / maxLeg).toFixed(2), farPct: +(100 * far / sampled).toFixed(1), deepInMetalPct: +(100 * deep / sampled).toFixed(1), openEdges: open, nonManifold: nonman, degen, pieces: roots.size,
+  Object.assign(out, { mesh: true, tris: nT, nan, spikeMax: +spike.toFixed(1), spikeLegs: +(spike / maxLeg).toFixed(2), farPct: +(100 * far / sampled).toFixed(1), deepInMetalPct: +(100 * deep / sampled).toFixed(1), openEdges: open, openOffMetal: open - openOnMetal, nonManifold: nonman, degen, pieces: roots.size,
     bb: [g.boundingBox.min.toArray().map((v) => +v.toFixed(1)), g.boundingBox.max.toArray().map((v) => +v.toFixed(1))] });
   return out;
 };
