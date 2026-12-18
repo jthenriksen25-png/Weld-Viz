@@ -143,11 +143,11 @@ temporary containers, so nothing is safe until it is pushed.
 **Versioning:** `V<major>.<minor>.<patch>`: bug fix = patch, new feature = minor, big rework = major. Bump `version` in package.json and
 add a History entry above for each change. Tag releases in git (`git tag vX.Y.Z`) instead of keeping old copies.
 
-**Delivering a build:** `dist/` is not committed. To release a version: bump package.json, update this file, commit, then
-`git tag vX.Y.Z && git push origin vX.Y.Z`. The GitHub Action (.github/workflows/build.yml) builds, tests, and publishes a GitHub Release
-with `weld-visualizer-VX.Y.Z.html` attached. JT downloads it from the repo's Releases page (right sidebar on the repo home page).
-Every push to `main` also uploads the html as a workflow artifact (Actions tab) for quick testing.
+**Delivering a build:** `dist/` is not committed. To release a version: bump `version` in package.json, update this file, commit and push to `main`.
+The GitHub Action (.github/workflows/build.yml) builds, tests, and (once per new version number) publishes a GitHub Release `vX.Y.Z` with
+`weld-visualizer-vX.Y.Z.html` attached. JT downloads it from the repo's Releases page (right sidebar on the repo home page).
+Every push to `main` also uploads the html as a workflow artifact (Actions tab) for quick testing. (Sessions cannot push git tags; the workflow creates them.)
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.0.7 (tag v2.0.7). Older versions are not kept; use git history.
+**Current version:** V2.0.7. Older versions are not kept; use git history.
