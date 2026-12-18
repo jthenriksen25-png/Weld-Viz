@@ -70,11 +70,17 @@ if (process.env.START_PLANE) {
   await click3([90, 39.4, 60]);   // gusset sloped top face
   console.log('after start plane', await info());
 }
-const views = { top1: [[140, 75, 100], [104, 42, 62]], top2: [[70, 70, 110], [104, 42, 62]], bot1: [[130, 25, 100], [102, 10, 62]],  z1: [[96, 30, 200], [96, 30, 60]], t1: [[96, 160, 70], [96, 30, 62]],  w1: [[90, 60, 150], [102, 14, 62]], w2: [[150, 50, 90], [102, 14, 62]], w3: [[60, 40, 120], [102, 14, 62]] };
+const dump = await pg.evaluate(() => { const w = __weld.S.editing.weld, g = w.mesh.geometry.attributes.position.array; const pts = []; for (let i = 0; i < g.length; i += 3) if (g[i + 1] < 15) pts.push([+g[i].toFixed(2), +g[i + 1].toFixed(2), +g[i + 2].toFixed(2)]); return pts; });
+const arcY = (x) => (x < 96 ? 6 : x > 104 ? 14 : 14 - Math.sqrt(Math.max(0, 64 - (x - 96) ** 2)));
+let below = 0; for (const [x, y] of dump) if (y < arcY(x) - 0.05 && x >= 96 && x <= 104) below++;
+console.log('low pts', dump.length, 'below arc (inside metal)', below, 'min y', Math.min(...dump.map((p) => p[1])));
+const byX = {}; for (const [x, y] of dump) { const k = Math.round(x); byX[k] = Math.min(byX[k] ?? 99, y); } console.log('min y by x', JSON.stringify(byX));
+const views = { v1: [[96, 24, 130], [100, 14, 62]], v2: [[40, 40, 140], [100, 14, 62]],  top1: [[140, 75, 100], [104, 42, 62]], top2: [[70, 70, 110], [104, 42, 62]], bot1: [[130, 25, 100], [102, 10, 62]],  z1: [[96, 30, 200], [96, 30, 60]], t1: [[96, 160, 70], [96, 30, 62]],  w1: [[90, 60, 150], [102, 14, 62]], w2: [[150, 50, 90], [102, 14, 62]], w3: [[60, 40, 120], [102, 14, 62]] };
 for (const k in views) { await cam(...views[k]); await pg.screenshot({ path: OUT + k + '.png' }); }
+for (const k of ['v1','v2']) { await cam(...views[k]); await pg.screenshot({ path: OUT + k + '.png' }); }
 // hide parts for a clean look at the bead
 await pg.evaluate(() => { for (const p of __weld.S.parts) { p.visible = false; p.mesh.visible = false; } });
-for (const k of ['z1','top1','top2','bot1']) { await cam(...views[k]); await pg.screenshot({ path: OUT + k + 'h.png' }); }
+for (const k of ['z1','top1','top2','bot1','v1','v2']) { await cam(...views[k]); await pg.screenshot({ path: OUT + k + 'h.png' }); }
 await cam(...views.w2); await pg.screenshot({ path: OUT + 'w2h.png' });
 console.log(logs.join('\n') || 'no errors');
 await b.close();

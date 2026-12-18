@@ -137,6 +137,19 @@ already inside) and stops there (`runOutHits`), then the exact plane clip. Repli
 vertical edge, base-plate face as end; `START_PLANE=1` also picks the gusset top as start). `MeshBuilder.clip` now also caps the cut (fan of the
 on-plane points) - before, a bead cut at a picked flat face was hollow/open at that end (JT: "topside is still open"). `ctx.snapPart` in core.js is now unused. Still not verified on JT's real part.
 
+## PAUSED (JT, 2026-12-18): bend-fillet weld end - open issues, pick up later
+State: V2.0.10 is the latest release (no further release made). JT's target is his SolidWorks block (straight fillet prism along the gusset
+vertical edge, ending on the base-plate flat, end shaped by the inner bend radius). Still failing on his real bracket (4 misses in a row):
+1. Top end (the start / top of the gusset edge) still looks open on his part. `MeshBuilder.clip` caps the cut (V2.0.10), but he still sees it
+   open: check every end of every bead is capped regardless of Start/stop mode (not only when clipped at a picked plane), and the cap winding/normals.
+2. Bottom end does not conform to the bend radius. Replica finding (`START_PLANE=1 OUT=/tmp/ node test/bend-wall.mjs`, prints
+   "below arc (inside metal)"): 377 of 898 low bead vertices lie inside the bend metal and the bead bottom is flat at the plane in the side view,
+   i.e. the ray clamp in `buildSweep` run-out (`runOutHits`) does NOT actually cut the end to the arc (it only looks rounded from some angles).
+   Next idea: clip the run-out triangles against the part surface properly (subdivide + drop triangles inside metal via `ctx.isInside`, project cut
+   vertices onto the surface), or build the end from a dense grid of columns ray-cast onto the metal.
+JT cannot share customer (John Deere) files; use replicas and his own SolidWorks test block (he may export it as STEP). Surface-following
+(V2.0.8/2.0.9) was the wrong idea - he wants a straight bead cut by the bend.
+
 ## Known leftovers / ideas
 - Corner wrap verified on the demo only; **test on real customer STEP files** and report failures.
 - Welds with "Keep bead on the metal" off and virtual (between 2 faces) welds still use the older ring builder.
