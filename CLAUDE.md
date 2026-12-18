@@ -65,7 +65,7 @@ not flush with the plane (possible follow-up). Verified on the demo gusset: 75 m
    inch / fractional inch units with fraction entry, shop-size inch defaults, folded editor panel, Dims toggle.
 5. Flat-face start/end limit (above).
 6. V2.0.2: flat-face limit extends straight across bend radii (above).
-7. V2.0.3: bead run-out beyond the edge is a straight continuation; source now saved as .b64.txt (connector can't return zips).
+7. V2.0.3: bead run-out beyond the edge is a straight continuation; (source packaging at the time was OneDrive-based; no longer used).
 
 ## V2.0.2 – flat-face stop now works across a bend radius (sheet metal)
 Problem (JT, real part): the weld edge ends where a bend radius starts, so a picked flat face beyond the bend was never
@@ -135,7 +135,7 @@ Always rebuild and re-run tests after changes; the deliverable is the rebuilt `d
 
 ## SESSION PROTOCOL (read first, follow every session)
 **Goal:** keep developing WeldViz with JT. The GitHub repo `jthenriksen25-png/Weld-Viz` (private) is the single source of truth.
-It replaced the old OneDrive `WeldViz` folder (moved 2026-12-18 at V2.0.7); OneDrive is now only an archive of old builds. Sessions run in
+Everything (source, history, builds) lives in GitHub only; OneDrive is no longer used. Sessions run in
 temporary containers, so nothing is safe until it is pushed.
 
 **Starting a session:** clone the repo, `npm install`, `npm run build`, `npm test` (expect "ALL PASSED").
@@ -143,9 +143,11 @@ temporary containers, so nothing is safe until it is pushed.
 **Versioning:** `V<major>.<minor>.<patch>`: bug fix = patch, new feature = minor, big rework = major. Bump `version` in package.json and
 add a History entry above for each change. Tag releases in git (`git tag vX.Y.Z`) instead of keeping old copies.
 
-**Delivering a build:** `dist/` is not committed. Every push to `main` runs the GitHub Action (.github/workflows/build.yml), which builds,
-tests and uploads `weld-visualizer.html` as an artifact (Actions tab -> latest run -> Artifacts). JT downloads it from there on his work PC.
+**Delivering a build:** `dist/` is not committed. To release a version: bump package.json, update this file, commit, then
+`git tag vX.Y.Z && git push origin vX.Y.Z`. The GitHub Action (.github/workflows/build.yml) builds, tests, and publishes a GitHub Release
+with `weld-visualizer-VX.Y.Z.html` attached. JT downloads it from the repo's Releases page (right sidebar on the repo home page).
+Every push to `main` also uploads the html as a workflow artifact (Actions tab) for quick testing.
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.0.7. Older versions and CLAUDE.md copies (V2 to V2.0.6) are in the OneDrive `WeldViz/Archive` folder.
+**Current version:** V2.0.7 (tag v2.0.7). Older versions are not kept; use git history.
