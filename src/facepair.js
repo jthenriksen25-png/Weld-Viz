@@ -98,7 +98,24 @@ export function faceFaceChain(trisA, trisB, partA, opts = {}) {
       pts = best.chain;
     }
   }
-  // 2. fallback: faces nearly meet – use plane/plane line over the shared extent
+  // 2. open corner (e.g. relieved corner of a formed tray): the faces touch only over a short stretch (the bend / floor) and
+  // stand apart along the rest of the plane/plane line -> the seam is the line where both faces run close to it
+  if (pts) {
+    const dA = dot(nA, A.c), dB = dot(nB, B.c), k = dot(nA, nB), den = 1 - k * k;
+    const c1 = (dA - dB * k) / den, c2 = (dB - dA * k) / den;
+    const p0 = [c1 * nA[0] + c2 * nB[0], c1 * nA[1] + c2 * nB[1], c1 * nA[2] + c2 * nB[2]];
+    const tolC = 2 * gapTol;
+    const near = (D) => { let lo = Infinity, hi = -Infinity; for (const t of D.tris) for (const v of [t.a, t.b, t.c]) { if (len(cross(sub(v, p0), dir)) > tolC) continue; const s = dot(sub(v, p0), dir); lo = Math.min(lo, s); hi = Math.max(hi, s); } return { lo, hi }; };
+    const na = near(A), nb = near(B), vlo = Math.max(na.lo, nb.lo), vhi = Math.min(na.hi, nb.hi);
+    let tlo = Infinity, thi = -Infinity; for (const p of pts) { const s = dot(sub(p, p0), dir); tlo = Math.min(tlo, s); thi = Math.max(thi, s); }
+    if (vhi - vlo > 2 * (thi - tlo) + 2 * gapTol) {
+      // keep the open part: the longer stretch of the line outside the touching part
+      const up = [Math.max(vlo, thi), vhi], dn = [vlo, Math.min(vhi, tlo)];
+      const [lo, hi] = up[1] - up[0] >= dn[1] - dn[0] ? up : dn;
+      if (hi - lo > 2 * gapTol) { pts = [mad(p0, lo, dir), mad(p0, hi, dir)]; }
+    }
+  }
+  // 3. fallback: faces nearly meet – use plane/plane line over the shared extent
   if (!pts) {
     // point on both planes
     const dA = dot(nA, A.c), dB = dot(nB, B.c);
