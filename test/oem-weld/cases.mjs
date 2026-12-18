@@ -55,7 +55,7 @@ export const CASES = [
   { id: '07b', f: '07', what: 'Mitre seam with a fillet (wrong type for a butt joint)', sel: tan('0:15'), type: 'fillet', exp: { err: 'any', note: 'clear message (use groove) rather than a weird bead' } },
   { id: '07c', f: '07', what: 'Groove with stitch 20 @ 50 on the mitre', sel: tan('0:15'), type: 'groove', params: { width: 8, stitch: true, stitchLen: 20, pitch: 50 }, exp: { pieces: [4, 6] } },
   { id: '07d', f: '07', what: 'Brace end to tube A side, all around (tangent run), fillet 6', sel: tan('2:9'), type: 'fillet', exp: { pieces: 1, len: 'keys' } },
-  { id: '07e', f: '07', what: 'Brace to tube B all around, stitch 20 @ 40', sel: tan('2:24'), type: 'stitch', params: { stitchLen: 20, pitch: 40 }, exp: { pieces: [3, 4] } },
+  { id: '07e', f: '07', what: 'Brace to tube B all around, stitch 20 @ 40', sel: tan('2:24'), type: 'stitch', params: { stitchLen: 20, pitch: 40 }, exp: { pieces: [4, 5], note: '180 mm loop / 40 pitch = 4.5: 5 even stitches at 36 (was expected 3-4 when stitches looked split at the corners)' } },
   // 08 rolled shell, ribs, intercostals
   { id: '08a', f: '08', what: 'Rib 1 both arc edges to R400 shell, fillet 6', sel: `['1:8','1:11']`, type: 'fillet', exp: { pieces: 2, len: 1418 } },
   { id: '08b', f: '08', what: 'Rib 3 with 0.5-3.5 mm tapered gap, fillet 6', sel: `['3:8','3:11']`, type: 'fillet', exp: { pieces: 2, len: 1425 } },

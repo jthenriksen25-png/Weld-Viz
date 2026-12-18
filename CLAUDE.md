@@ -173,6 +173,25 @@ From `docs/oem-weld-issues.md` (82-weld audit on `testdata/oem/`). Harness: `npm
   caps on the mitre have open ends, 07e pleats/stitch count at small corner radii, 13d/13e open-corner closure, 09e tab-and-slot plug fill,
   01i run-out block has open/non-manifold edges in the metric (looks closed).
 
+## V2.1.1 – OEM audit follow-up (harness 81/82)
+- **Wrong weld type warnings** (`jointKind`, engine.js): samples the edge; "butt" where the mate continues one of the edge's faces flush
+  (same normal, coplanar within 1 mm, just past the edge). Fillet/stitch/tack with >=35% butt -> "looks like a butt joint, use Groove";
+  groove with <10% butt and a part against >60% of the edge -> "looks like a T / fillet joint". Warning only, bead still built.
+  No false alarms on the other 80 cases (saddles, lugs, gussets to pipe).
+- **Ring-builder beads always closed** (groove caps, flare, trim off): root faces always added (was only on export), so a root gap no
+  longer shows a hole (07a/07c).
+- **Side choice per segment**: the per-segment mate-side override only applies when clear (|dL-dR| > 0.35); a mate with a corner radius
+  under the edge gave tilted normals and flipped single facets to the wrong side (07e).
+- **Run-out block** (`runOutBlock`): now its own closed body (height-field top + flat base) on top of the sweep's end cap, no T-junctions.
+- **Plane cut cap** (`MeshBuilder.clip`): caps the open edges left in the plane (welded by position), loop by loop with ear clipping,
+  instead of a fan over every on-plane point (which overlapped faces already in the plane: 93 non-manifold edges on 01i, now 0).
+  failure-test lowest-y profile identical; its open edges 8 -> 0.
+- **Open corner via Between 2 faces** (facepair.js): if two flat faces touch only over a short stretch (bend/floor) but both run within
+  2 x gap tolerance of their plane/plane line much longer, the seam is that line minus the touching part (13e: 3.3 -> 58.3 mm).
+- Harness: 07e expectation 4-5 pieces (180 mm loop / 40 pitch -> 5 even stitches is right).
+- Still open: 13d (two outer corner edges -> "Nothing is welded"; Between 2 faces works), 07e pleats at the corner where the brace
+  overhangs tube B's corner radius (no mate within reach over ~4 mm: sections walk an odd profile there), 09e plug through tab.
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -231,4 +250,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.1.0. Older versions are not kept; use git history.
+**Current version:** V2.1.1. Older versions are not kept; use git history.

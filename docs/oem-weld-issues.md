@@ -1,9 +1,9 @@
 # OEM test parts: weld audit and issue log (V2.0.10)
 
-> **Status V2.1.0:** 74 of 82 as expected (was 52). Fixed: 1 (gaps), 2 (flare welds), 3 (past the mate), 4 (tacks after Degrees),
-> 9 (Flip on a one-sided edge), 01i run-out through the corner clip, 04g open ends on a stitch wrapping the loop seam. Still open:
-> 5 (07b, 12f wrong-type warnings), 6 (07e corner pleats/stitch count), 7 (09e plug through the tab; passes the metric, not fixed),
-> 8 (13d/13e open corners), 07a/07c groove cap ends, 11 (open shells on export). Details in CLAUDE.md, V2.1.0.
+> **Status V2.1.1:** 81 of 82 as expected (V2.1.0: 74, audit: 52). V2.1.1 fixed 5 (wrong-type warnings 07b/12f), 07a/07c groove
+> cap ends, 01i run-out open edges, 13e open corner via Between 2 faces, 07e side flips on the corner (count 5 is right: 180 mm / 40).
+> Still open: 13d (open corner from the two outer edges: use Between 2 faces), 07e pleats where the brace corner overhangs tube B's
+> corner radius (no metal under 4 mm of the arc), 7 (09e plug through the tab), 11 (open shells on export). Details in CLAUDE.md.
 
 Audit run 2026-12-18 on the 13 parts in `testdata/oem/` (see its README). App code was **not** changed. This file is the
 input for the fix thread: each issue has the cases that show it, the likely cause in the code, and a proposed fix.
