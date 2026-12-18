@@ -131,38 +131,21 @@ Always rebuild and re-run tests after changes; the deliverable is the rebuilt `d
 - Keep sessions short; one task per session. Read only the functions involved (grep, then small ranges); never read the 11 MB html.
 - Verify with `npm run build` + `npm test` only. NO screenshots, browser/Playwright tests or synthetic test models unless the user asks;
   the user checks the result on his real parts and reports back.
-- Do NOT package/upload to OneDrive after every change. Do it once when the user says "save" (or at the end): build, source zip,
-  archive old version, update CLAUDE.md. Skip the dated CLAUDE.md copy if only the lean/protocol text changed.
 - Short replies: what changed, what to test, nothing else. Batch several fixes into one build.
 
 ## SESSION PROTOCOL (read first, follow every session)
-**Goal:** keep developing WeldViz with JT. The OneDrive folder `WeldViz` (personal Microsoft account, reached through the
-Microsoft 365 connector) is the single source of truth. Sessions run in temporary cloud containers that get wiped, so
-nothing is safe until it is saved there.
+**Goal:** keep developing WeldViz with JT. The GitHub repo `jthenriksen25-png/Weld-Viz` (private) is the single source of truth.
+It replaced the old OneDrive `WeldViz` folder (moved 2026-12-18 at V2.0.7); OneDrive is now only an archive of old builds. Sessions run in
+temporary containers, so nothing is safe until it is pushed.
 
-**Starting a session (bootstrap):**
-1. `sharepoint_folder_search` for `WeldViz`; `read_resource` the folder to list files.
-2. The connector CANNOT return .zip files, so the source is stored as base64 text: download the newest
-   `weld-visualizerV<x.y.z>-source.b64.txt` with `read_resource` + `?as=file` (also this `CLAUDE.md`), then
-   `base64 -d weld-visualizerV<x.y.z>-source.b64.txt > src.zip`, unzip into a new empty directory, `npm install`,
-   `npm run build`, `npm test` (expect "ALL PASSED"). If the connector isn't enabled in the session, ask the user to attach
-   the source zip (or enable the Microsoft 365 connector).
-3. If the user attaches files that differ from OneDrive, ask which is newer (compare with `cmp`).
+**Starting a session:** clone the repo, `npm install`, `npm run build`, `npm test` (expect "ALL PASSED").
 
-**Versioning and naming (never delete old versions):**
-- Format `weld-visualizerV<major>.<minor>.<patch>`: bug fix = patch, new feature = minor, big rework = major.
-- Current build goes in the `WeldViz/` root as `weld-visualizerV<x.y.z>.zip` (a zip of the html, because the connector
-  upload limit is ~7-10 MB and the html is ~11 MB; the user unzips it on his work PC) plus
-  `weld-visualizerV<x.y.z>-source.b64.txt` (base64 of a zip of: src, test, testdata, build.mjs, package*.json, CLAUDE.md, pngs; NO node_modules/dist).
-- When a new version is saved, MOVE the previous version's files into `WeldViz/Archive/` (use `sharepoint_move_item`).
-  Never delete or overwrite anything in OneDrive; a new version always gets a new file name.
-- Also bump `version` in package.json and note the change in History below.
+**Versioning:** `V<major>.<minor>.<patch>`: bug fix = patch, new feature = minor, big rework = major. Bump `version` in package.json and
+add a History entry above for each change. Tag releases in git (`git tag vX.Y.Z`) instead of keeping old copies.
 
-**Saving (when the user says "save" or at session end; see LEAN MODE):** rebuild, run `npm test`, save the new build + source zip to
-OneDrive, archive the old ones, then UPDATE THIS FILE (current version, what changed, new known issues, next ideas) and
-upload the updated `CLAUDE.md` to the OneDrive folder (replace the old CLAUDE.md; keep a dated copy in Archive first).
-Keep this protocol section in the file. The user wants these instructions maintained continuously so a new session can
-be started simply by pointing it at this folder.
+**Delivering a build:** `dist/` is not committed. Every push to `main` runs the GitHub Action (.github/workflows/build.yml), which builds,
+tests and uploads `weld-visualizer.html` as an artifact (Actions tab -> latest run -> Artifacts). JT downloads it from there on his work PC.
 
-**Current version:** V2.0.7. Older versions (V2, V2.0.1) and older CLAUDE.md copies are in Archive/.
-**Usage note:** the user is on a plan with usage limits: batch requests, avoid reading the 11 MB html, prefer Sonnet.
+**Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
+
+**Current version:** V2.0.7. Older versions and CLAUDE.md copies (V2 to V2.0.6) are in the OneDrive `WeldViz/Archive` folder.
