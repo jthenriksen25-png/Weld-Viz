@@ -121,6 +121,13 @@ run-out (`ch.march0/march1`) rotates the last real section about the bend axis a
 old straight run-out if the path never reaches the plane. Needs `ctx.snapPart` (core.js). Tests bend-*.mjs pass (length now follows the arc,
 e.g. 76 -> 88 mm). Not yet verified on JT's real part. Note JT: gaps in customer CAD are filled in real life; don't treat them as errors.
 
+## V2.0.9 – no run-out slab at the end of a bend-following weld
+JT's real bracket (gusset vertical edge against the wall, flat picked = base plate top, set in section 4 Start/stop): V2.0.8 followed the
+bend but then added a flat slab (OVR = 3 legs) along the base plate. `marchSurface` now sizes the run-out past the plane by the crossing
+angle: none when the path meets the plane tangentially (bend ends flat in it), else min(3 legs, 1.5 legs/|t.n|). `ovrA/ovrB` in `buildWeld`
+replace the fixed OVR for marched ends. Visual repro (screenshots): `OUT=/tmp/ node test/bend-wall.mjs` (wall + gusset like JT's bracket).
+Still not verified on JT's real part.
+
 ## Known leftovers / ideas
 - Corner wrap verified on the demo only; **test on real customer STEP files** and report failures.
 - Welds with "Keep bead on the metal" off and virtual (between 2 faces) welds still use the older ring builder.
@@ -158,4 +165,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.0.8. Older versions are not kept; use git history.
+**Current version:** V2.0.9. Older versions are not kept; use git history.
