@@ -46,6 +46,7 @@ for (const cs of CASES) {
       if (r.gapBad && r.type !== 'groove' && r.type !== 'plug') fails.push(`bead does not reach the mating part across the gap at ${r.gapBad}/${r.gapPts} root points (max ${r.gapMax} mm)`);
       if (r.nonManifold) fails.push(`${r.nonManifold} non-manifold edges`);
       if (e.pieces != null) { const [lo, hi] = Array.isArray(e.pieces) ? e.pieces : [e.pieces, e.pieces]; if (r.pieces < lo || r.pieces > hi) fails.push(`pieces ${r.pieces}, expected ${lo === hi ? lo : lo + '-' + hi}`); }
+      if (e.thin && !r.thin) fails.push('no over-welded thin stock note');
       const el = e.len === 'keys' ? keyLen : e.len; if (el != null && r.len != null && Math.abs(r.len - el) > (e.lenTol || 0.03) * el + 0.5) fails.push(`length ${r.len}, expected ${el.toFixed(1)}`);
     }
   }

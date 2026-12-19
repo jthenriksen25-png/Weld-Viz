@@ -1,3 +1,38 @@
+# Stress cycle 2 (2026-12-19): 11 new parts, 56 welds
+
+> **Status V2.1.2:** cycle 2 cases 56/56 (before fixes 54/56); full harness 137/138 (only the known 13d open).
+
+Parts: `testdata/oem/cycle-2026-12-19/` (README table: flaw, catalog ID, size). Cases: `test/oem-weld/cases-c2.mjs`, expectations
+committed before the first run ("Stress cycle 2: 11 new parts + expected results"). Run: `npm run build` then
+`node test/oem-weld/run.mjs 14 15 16 17 18 19 20 21 22 23 24`. Checked by the harness metrics only (lean mode: no screenshots).
+
+**First run: 54 of 56 as expected.** Skewed T (70/110 deg, 0.3 deg off grid), springback gap, R0 bend, kerf taper gap, pierce
+nick, bump-formed shell, faceted DXF arc (Tangent edges takes the 9 deg kinks), wrong-OD and skewed copes, bowed lap, dross gap,
+interference, duplicate bodies, floating clip (clear error), tab offset in slot, edge-break chamfers, three-side stiffener with
+clips, stop-short offsets, rolled-seam flat spot (3.5 mm gap bridged) all behaved.
+
+## C2-1 Tacks touched/overlapped on short edges -> non-manifold bead (fixed V2.1.2)
+- Case 22d: 2 spaced tacks (12 mm) on each run beside the tabs; the two outer runs are 24 mm long. Expected 6 tacks; got 4 pieces and
+  50 non-manifold edges: the two tacks met exactly (pitch 12 = tack length) and shared a face.
+- Cause: `computeIntervals` (tack, spaced) spaced n tacks over the length with no minimum gap.
+- Fix: tacks must be at least max(1 mm, 0.1 tack) apart; use fewer tacks, or one weld over the edge when even 2 don't fit
+  (edge <= 2.5 tacks). Expectation corrected to 4 pieces / 72 mm: two separate 12 mm tacks cannot fit on a 24 mm run (the
+  original "6" was physically impossible), so each short run gets one 24 mm weld. 01e (3 tacks on ~60 mm) unchanged.
+
+## C2-2 No warning for an oversize fillet on thin stock (F-29, added V2.1.2)
+- Case 21b: 10 mm fillet on the toe of a 14ga (1.9 mm) angle. Expected a clear message; the bead was built silently.
+- Fix: `memberThickness` (engine.js) ray-casts the own part through both edge faces (smaller = plate thickness, not height) and
+  the mate through from the root (median of 3 samples). Leg > 1.5x the thinner member + 0.3 -> `stats.thin`, shown in the editor
+  info line: "⚠ 10 leg is over 1.5x the 1.9 thinner member (over-welded thin stock)". It is a note, not an error, because big
+  fillets on pipe walls (04f, 05c: 10 mm on 3.9 mm wall) are legitimate requests that should still build cleanly. The case
+  expectation changed from `err` to `thin: true` (message present, bead built) for that reason.
+
+## Still open / not tested this cycle
+- 13d (from cycle 1). Visual check of the new beads on the facet gap (17a), seam flat (24a) and edge-break (23a) not done (lean mode).
+- Units UI (fractional entry) is not driven by the harness; 21d/e only use the mm equivalents of 3/16 and 1 @ 3 in.
+
+---
+
 # OEM test parts: weld audit and issue log (V2.0.10)
 
 > **Status V2.1.1:** 81 of 82 as expected (V2.1.0: 74, audit: 52). V2.1.1 fixed 5 (wrong-type warnings 07b/12f), 07a/07c groove

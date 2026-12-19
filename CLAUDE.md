@@ -192,6 +192,15 @@ From `docs/oem-weld-issues.md` (82-weld audit on `testdata/oem/`). Harness: `npm
 - Still open: 13d (two outer corner edges -> "Nothing is welded"; Between 2 faces works), 07e pleats at the corner where the brace
   overhangs tube B's corner radius (no mate within reach over ~4 mm: sections walk an odd profile there), 09e plug through tab.
 
+## V2.1.2 – stress cycle 2 (11 new parts, harness 137/138)
+Parts `testdata/oem/cycle-2026-12-19/` (14-24: skewed T off grid, springback 91.5 deg, R0 bend, kerf taper, pierce nick, bump-formed
+shell, faceted DXF arc, wrong-OD / skewed copes, bowed lap, dross gap, interference, duplicate body, floating clip, 14ga over-weld,
+3/16in plate, tab offset in slot, edge-break chamfers, three-side stiffener, rolled-seam flat spot). Cases `test/oem-weld/cases-c2.mjs`
+(run.mjs now also loads `cases-c2` and STEP files from `testdata/oem/cycle-*`). 54/56 before fixes, 56/56 after. Issue log section
+"Stress cycle 2" in `docs/oem-weld-issues.md`; catalog section C updated, new IDs F-38..F-40.
+- Spaced tacks never touch/overlap (`computeIntervals`): fewer tacks, or one weld over a short edge (was a non-manifold bead).
+- Over-welded thin stock note (`memberThickness`, `stats.thin`, editor info line): leg > 1.5x the thinner member. Info only, not an error.
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -250,4 +259,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.1.1. Older versions are not kept; use git history.
+**Current version:** V2.1.2. Older versions are not kept; use git history.

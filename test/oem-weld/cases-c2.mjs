@@ -49,7 +49,7 @@ export const CASES = [
   { id: '20d', f: '20', what: 'Duplicate gusset vertical edges to upright, fillet 6', sel: `['3:9','3:10']`, type: 'fillet', exp: { pieces: 2, len: 170 } },
   // 21 floating clip, oversize fillet on 14ga, 3/16in plate in a mm model
   { id: '21a', f: '21', what: 'Clip floating 8 mm above the base, bottom edges', sel: G(1, 'Math.abs(q[2]-20.7)<0.1', 60), type: 'fillet', exp: { err: 'any', note: 'clear "nothing to weld to" message, no bead in the air' } },
-  { id: '21b', f: '21', what: '14ga (1.9 mm) angle toe, fillet 10 (over-welded thin stock)', sel: `['2:5']`, type: 'fillet', params: { leg1: 10, leg2: 10 }, exp: { err: 'any', note: 'warning: leg bigger than the sheet (bead still shown)' } },
+  { id: '21b', f: '21', what: '14ga (1.9 mm) angle toe, fillet 10 (over-welded thin stock)', sel: `['2:5']`, type: 'fillet', params: { leg1: 10, leg2: 10 }, exp: { pieces: 1, len: 120, thin: true, note: 'warning: leg bigger than the sheet (bead still shown). Was exp.err; the note is shown in the info line instead of the error list (see issue log)' } },
   { id: '21c', f: '21', what: '14ga angle toe, fillet 2', sel: `['2:5']`, type: 'fillet', params: { leg1: 2, leg2: 2 }, exp: { pieces: 1, len: 120 } },
   { id: '21d', f: '21', what: '3/16in plate both sides, fillet 3/16 (4.7625)', sel: `['3:2','3:4']`, type: 'fillet', params: { leg1: 4.7625, leg2: 4.7625 }, exp: { pieces: 2, len: 240 } },
   { id: '21e', f: '21', what: '3/16in plate, stitch 1 @ 3 in (25.4 @ 76.2)', sel: `['3:2']`, type: 'stitch', params: { leg1: 4.7625, leg2: 4.7625, stitchLen: 25.4, pitch: 76.2 }, exp: { pieces: 2, len: 50.8 } },
@@ -57,7 +57,7 @@ export const CASES = [
   { id: '22a', f: '22', what: 'Tab plate bottom, gap side (y=0), all segments between the tabs, fillet 6', sel: G(1, 'Math.abs(q[1])<0.1&&Math.abs(q[2]-12.7)<0.1'), type: 'fillet', exp: { pieces: 3, len: 180, lenTol: 0.04, note: 'stops at each tab; spans the 2 mm slot opening' } },
   { id: '22b', f: '22', what: 'Tab plate bottom, other side (y=9.5), fillet 6', sel: G(1, 'Math.abs(q[1]-9.5)<0.1&&Math.abs(q[2]-12.7)<0.1'), type: 'fillet', exp: { pieces: 3, len: 180, lenTol: 0.04 } },
   { id: '22c', f: '22', what: 'Middle run between the tabs (y=0), stitch 25 @ 50', sel: G(1, 'Math.abs(q[1])<0.1&&Math.abs(q[2]-12.7)<0.1', 100), type: 'stitch', params: { stitchLen: 25, pitch: 50 }, exp: { pieces: 3, len: 75 } },
-  { id: '22d', f: '22', what: 'y=9.5 side, main runs only, 2 tacks each', sel: G(1, 'Math.abs(q[1]-9.5)<0.1&&Math.abs(q[2]-12.7)<0.1', 10), type: 'tack', params: { placement: 'spaced', count: 2 }, exp: { pieces: 6, len: 72 } },
+  { id: '22d', f: '22', what: 'y=9.5 side, main runs only, 2 tacks each', sel: G(1, 'Math.abs(q[1]-9.5)<0.1&&Math.abs(q[2]-12.7)<0.1', 10), type: 'tack', params: { placement: 'spaced', count: 2 }, exp: { pieces: 4, len: 72, note: 'was 6: two 12 mm tacks cannot fit apart on a 24 mm run; one weld over each short run, 2 tacks on the 128 run (see issue log)' } },
   // 23 stiffener with 1x45 edge breaks on every edge, corner clips, three sides; web stop-short
   { id: '23a', f: '23', what: 'Chamfered stiffener: the visible bottom edge (1 mm up, on the edge break), fillet 6', sel: `['3:17']`, type: 'fillet', exp: { pieces: 1, len: 79, note: 'bead reaches the base across the edge break' } },
   { id: '23b', f: '23', what: 'Chamfered stiffener: the contact (root) edge, fillet 6', sel: `['3:0']`, type: 'fillet', exp: { pieces: 1, len: 80 } },
