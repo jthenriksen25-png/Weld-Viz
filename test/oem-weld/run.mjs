@@ -1,15 +1,18 @@
 // Runs the OEM weld audit: node test/oem-weld/run.mjs [ids...]   (after npm run build; screenshots to $OUT, default /tmp/oem/)
 import fs from 'fs';
 import { open, load } from './lib.mjs';
-import { CASES } from './cases.mjs';
+import { CASES as C1 } from './cases.mjs';
+import { CASES as C2 } from './cases-c2.mjs';
+const CASES = [...C1, ...C2];
 const OUT = process.env.OUT || '/tmp/oem/'; fs.mkdirSync(OUT, { recursive: true });
 const only = process.argv.slice(2);
-const files = Object.fromEntries(fs.readdirSync('testdata/oem').filter((f) => f.endsWith('.step')).map((f) => [f.slice(0, 2), f]));
+const dirs = ['testdata/oem', ...fs.readdirSync('testdata/oem').filter((d) => d.startsWith('cycle-')).map((d) => 'testdata/oem/' + d)];
+const files = Object.fromEntries(dirs.flatMap((d) => fs.readdirSync(d).filter((f) => f.endsWith('.step')).map((f) => [f.slice(0, 2), d + '/' + f])));
 const { b, pg, logs } = await open();
 const results = []; let cur = null;
 for (const cs of CASES) {
   if (only.length && !only.some((o) => cs.id.startsWith(o))) continue;
-  if (cur !== cs.f) { await load(pg, 'testdata/oem/' + files[cs.f]); cur = cs.f; await pg.evaluate(() => { const S = __weld.S; Object.assign(S.settings, { colorMode: 'uniform', uniformColor: '#8fa7c2', opacity: 0.35, bg: '#0e141d', edgeColor: '#7f9cc0' }); __weld.core.applyAppearance(); }); }
+  if (cur !== cs.f) { await load(pg, files[cs.f]); cur = cs.f; await pg.evaluate(() => { const S = __weld.S; Object.assign(S.settings, { colorMode: 'uniform', uniformColor: '#8fa7c2', opacity: 0.35, bg: '#0e141d', edgeColor: '#7f9cc0' }); __weld.core.applyAppearance(); }); }
   await pg.evaluate(() => document.querySelectorAll('.toast, #toast, .toasts > *').forEach((e) => e.remove()));
   await pg.evaluate(() => __T.clear());
   logs.length = 0;
