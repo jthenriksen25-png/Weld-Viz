@@ -444,7 +444,11 @@ export function computeIntervals(type, p, L, sA = 0, sB = L) {
     else if (pl === 'end') out.intervals = [[s1 - a, s1]];
     else if (pl === 'mid') out.intervals = [[s0 + (Ls - a) / 2, s0 + (Ls + a) / 2]];
     else {
-      const n = Math.max(2, Math.round(p.count || 3));
+      let n = Math.max(2, Math.round(p.count || 3));
+      // tacks never touch or overlap (touching tacks made a non-manifold bead): on a short edge use fewer, or one weld over it
+      const gapMin = Math.max(1, 0.1 * a);
+      while (n > 2 && (Ls - a) / (n - 1) < a + gapMin) n--;
+      if ((Ls - a) / (n - 1) < a + gapMin) { out.intervals = Ls <= 2.5 * a ? [[s0, s1]] : [[s0, s0 + a], [s1 - a, s1]]; return out; }
       const pa = (Ls - a) / (n - 1);
       for (let i = 0; i < n; i++) out.intervals.push([s0 + i * pa, s0 + i * pa + a]);
       out.pitch = pa;
@@ -1214,6 +1218,30 @@ function jointKind(ch, ctx, maxD) {
   return tot ? { butt: butt / tot, mated: mated / tot } : null;
 }
 
+// thickness of the thinner member at an edge (median of a few samples): own part through either of the edge's faces
+// (the smaller: a plate's thickness, not its height), the mate straight through from the root
+function memberThickness(ch, ctx, maxD) {
+  const ts = [];
+  for (const fr of [0.2, 0.5, 0.8]) {
+    const sm = sampleAt(ch, ch.length * fr), pa = partOf(ch, sm.seg);
+    let own = Infinity;
+    for (const [n, o] of [[sm.nl, sm.nr], [sm.nr, sm.nl]]) {
+      const q = sm.p.clone().addScaledVector(n, -0.05).addScaledVector(o, -0.05);
+      const d = ctx.castRay(q, n.clone().negate(), 200);
+      if (d != null && d > 0.05) own = Math.min(own, d + 0.05);
+    }
+    const bis = sm.nl.clone().add(sm.nr);
+    const h = bis.lengthSq() > 1e-6 ? ctx.nearestNormal(sm.p.clone().addScaledVector(bis.normalize(), 0.2), pa, maxD) : null;
+    let mate = Infinity;
+    if (h) { const d = ctx.castRay(h.pt.clone().addScaledVector(h.n, -0.05), h.n.clone().negate(), 200); if (d != null && d > 0.05) mate = d + 0.05; }
+    const t = Math.min(own, mate);
+    if (isFinite(t)) ts.push(t);
+  }
+  if (!ts.length) return null;
+  ts.sort((a, b) => a - b);
+  return ts[ts.length >> 1];
+}
+
 function lenPerDeg(ch) {
   if (ch.closed) return ch.length / 360;
   const g = (i) => new V(ch.pts[3 * i], ch.pts[3 * i + 1], ch.pts[3 * i + 2]);
@@ -1431,6 +1459,11 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
         if (!hit && convex) free += f.len;
       }
       if (free > 0.98 * ch.length) { errors.push('Nothing is welded to this edge – pick an edge where two parts meet (or use ▱ Between 2 faces)'); continue; }
+    }
+    if (!grooveLike && type !== 'plug' && !chain.virtual && !chain0.flare && ctx.castRay && ctx.nearestNormal) {
+      // over-welded thin stock: a fillet leg well over the thinner member's thickness (e.g. 10 mm on 14ga) is only a note
+      const t = memberThickness(chain, ctx, maxD);
+      if (t && maxLegAll > 1.5 * t + 0.3 && (!stats.thin || maxLegAll / t > stats.thin.leg / stats.thin.t)) stats.thin = { leg: maxLegAll, t };
     }
     if (!chain0.flare && !chain.virtual && (type === 'groove' || type === 'fillet' || type === 'stitch' || type === 'tack') && !chain.butt) {
       // wrong weld type for the joint: a fillet on a flush butt/mitre seam, or a groove cap on a T/fillet joint

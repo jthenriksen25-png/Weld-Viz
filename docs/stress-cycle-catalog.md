@@ -67,6 +67,13 @@ IDs are stable (`F-xx` flaw, `W-xx` weld feature). Add new items at the end of a
 | F-36 | Part slightly rotated off the grid | Placed by eye, 0.3 deg off | Whole sub-assembly rotated 0.3 deg around an odd axis |
 | F-37 | Huge assembly with tiny weld (scale) | 6 m frame with a 3 mm tack | Long member (3-6 m) with a small fillet at one end |
 
+### A5. Added by stress cycles
+| ID | Flaw | Why | Model it as |
+|---|---|---|---|
+| F-38 | Bump-formed radius (big radius made with many small brake hits) | Shop has no plate roll; CAD shows a smooth arc, part is a polygon | R300 shell as 12 flats of 10 deg; true-arc rib against it (0-1.2 mm gap at the flat middles) |
+| F-39 | Edge break / deburr chamfer on the weld edge | Deburring spec breaks every edge 0.5-1 mm; the visible edge is not the root | 1x45 chamfer on every edge of a stiffener; weld picked on the visible edge 1 mm up |
+| F-40 | Unformed flat at the seam of a rolled shell (flat spot / peaking) | 3-roll bender can't bend the plate ends without pre-bending | Shell with a 60 mm flat chord (3 mm inside the circle) through a slip-on ring |
+
 ---
 
 ## B. Real weld-shop features and symbols (what drawings actually call for)
@@ -145,23 +152,23 @@ AISC detailing guides (weld access holes, copes), shop practice.
 Which test parts already exercise each item. `x` = covered and in the harness (`test/oem-weld/cases.mjs`), `p` = partial.
 **Update this table at the end of every stress cycle** (add the new part numbers, add new IDs you invented).
 
-Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). Demo = built-in demo model. FT = `testdata/Failure Test.STEP` replica.
+Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/oem/cycle-2026-12-19/` (cycle 2). Demo = built-in demo model. FT = `testdata/Failure Test.STEP` replica.
 
 ### Flaws
 | ID | Covered by | Status |
 |---|---|---|
 | F-01 | 01 (2/3 mm), 07 (mitre 2 mm), 08 (flat bars 2 mm), 13 (divider 1.5 mm), 11 (flange ID 1.5 mm), 03 (disc 0.5 mm) | x |
 | F-02 | 08 (rib 0.5-3.5 mm taper) | x |
-| F-03 | - | uncovered |
-| F-04 | - | uncovered |
-| F-05 | - | uncovered |
-| F-06 | - | uncovered |
-| F-07 | 09 (0.5 mm tab clearance) | p |
+| F-03 | c2-20 (gusset sunk 0.5 / 1 mm) | x |
+| F-04 | c2-22 (tab 1 mm off in slot) | x |
+| F-05 | c2-19 (lap bowed 1.5 mm) | x |
+| F-06 | c2-19 (0.3 mm dross gap) | x |
+| F-07 | 09 (0.5 mm tab clearance), c2-22 (0 and 2 mm) | x |
 | F-08 | 06 (1.5 mm radial gap at 30 deg) | x |
-| F-09 | 01 raised gusset (3 mm only) | p |
+| F-09 | 01 raised gusset (3 mm), c2-21 (8 mm: clear error) | x |
 | F-10 | - | uncovered |
-| F-11 | - | uncovered |
-| F-12 | - | uncovered |
+| F-11 | c2-15 (R0 angle) | x |
+| F-12 | c2-15 (91.5 deg leg) | x |
 | F-13 | - | uncovered |
 | F-14 | - | uncovered |
 | F-15 | 13 | x (still failing, 13d/13e) |
@@ -169,8 +176,24 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). Demo = built-in demo mo
 | F-17 | - | uncovered |
 | F-18 | - | uncovered |
 | F-19 | FT, bend-* replicas (flat face across a bend) | p |
-| F-20 .. F-26 | - | uncovered |
-| F-27 .. F-37 | - | uncovered |
+| F-20 | c2-16 (2 deg kerf, 1in plate) | x |
+| F-21 | c2-16 (R1.5 pierce nick) | x |
+| F-22 | c2-17 (10-segment arc wall) | x |
+| F-23 | - | uncovered |
+| F-24 | c2-18 (coped for 4in, on 5in) | x |
+| F-25 | c2-18 (cope 5 deg off) | x |
+| F-26 | - | uncovered |
+| F-27, F-28 | - | uncovered |
+| F-29 | c2-21 (10 mm on 14ga: info-line warning) | x |
+| F-30 .. F-32 | - | uncovered |
+| F-33 | c2-21 (3/16in plate, 4.7625 legs) | x |
+| F-34 | c2-20 (duplicate gusset) | x |
+| F-35 | - | uncovered |
+| F-36 | c2-14 (0.3 deg off grid) | x |
+| F-37 | - | uncovered |
+| F-38 | c2-17 (bump-formed shell) | x |
+| F-39 | c2-23 (1x45 edge breaks) | x |
+| F-40 | c2-24 (3 mm seam flat) | x |
 
 ### Weld features
 | ID | Covered by | Status |
@@ -181,12 +204,12 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). Demo = built-in demo mo
 | W-04 | 01c, 01f, 02g | p (each side spaced on its own, alignment not checked) |
 | W-05 | - | uncovered (feature missing) |
 | W-06 | 02a, 04, 05, 07d, 11a, 12a | x |
-| W-07 | 02e (gusset end wrap) | p |
-| W-08 | 05 (45 lateral), 06 (30 deg pipe) | p (no skewed plate T) |
+| W-07 | 02e (gusset end wrap), c2-14d (all around with end returns) | x |
+| W-08 | 05, 06, c2-14 (70/110 deg plate T, legs 6-10) | x |
 | W-09 | 08, 09, 04, 05 | x |
 | W-10 | - | uncovered |
 | W-11 | 01m, 08g | x |
-| W-12 | - | uncovered |
+| W-12 | c2-19d (2 mm on 14ga lap), c2-24d (3 mm) | x |
 | W-13 | 01, 08 (gap bridged, size not increased) | p |
 | W-14 | - | uncovered |
 | W-15 .. W-20 | - | uncovered (no groove prep modeled anywhere) |
@@ -209,15 +232,16 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). Demo = built-in demo mo
 | W-38 | 02e | p |
 | W-39 | - | uncovered |
 | W-40 | 04, 05, 11, 12 | x |
-| W-41 | - | uncovered |
+| W-41 | c2-19e, c2-23d/e (stop 25 short) | x |
 | W-42 | demo pad plate | p |
-| W-43 | 01i (corner clip) | p |
-| W-44 | demo lap plate | p |
+| W-43 | 01i, c2-23c (three sides, two clips) | x |
+| W-44 | demo lap plate, c2-19a/d (bowed lap, 14ga lap) | x |
 | W-45 | - | uncovered |
 | W-46 | - | uncovered |
-| W-47 | demo full.py audit (fractional inches) | p |
+| W-47 | demo full.py audit, c2-21d/e (3/16, 1 @ 3 in) | x (units UI not driven by the harness) |
 
 ### Cycle history
 | Cycle | Date | Parts | Catalog items targeted | Invented (new IDs added) |
 |---|---|---|---|---|
 | 1 | 2026-12-18 | testdata/oem 01-13 | (before the catalog) gaps, saddles, flare, tab-slot, open corners | - |
+| 2 | 2026-12-19 | testdata/oem/cycle-2026-12-19 14-24 (11 parts, 56 cases) | F-03/04/05/06/07/09/11/12/20/21/22/24/25/29/33/34/36, W-07/08/12/41/43/44/47 (17 of 24 uncovered, rest partial) | F-38 bump-formed radius, F-39 edge break on the weld edge, F-40 rolled-seam flat spot |
