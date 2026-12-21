@@ -576,19 +576,23 @@ function compose(seq, closed) {
   if (closed) n -= 1;
   const pts = new Float32Array(3 * n);
   const nL = new Float32Array(3 * segN), nR = new Float32Array(3 * segN), segPart = new Int32Array(segN);
+  const lineRun = seq.every((c) => c.virtual && !c.flare && c.mate);
   let pi = 0, si = 0;
   seq.forEach((c, ci) => {
     const cnt = ci === seq.length - 1 && !closed ? c.n : c.n - 1;
     for (let i = 0; i < cnt; i++) { pts[3 * pi] = c.pts[3 * i]; pts[3 * pi + 1] = c.pts[3 * i + 1]; pts[3 * pi + 2] = c.pts[3 * i + 2]; pi++; }
+    // weld lines store the mate face's slot as -(its normal); a member whose mate is on the other side is flipped to the
+    // first member's convention by negating both slots (same faces, same bead corner)
+    const sg = lineRun && c.mate !== seq[0].mate ? -1 : 1;
     for (let i = 0; i < c.segN; i++) {
-      for (let q = 0; q < 3; q++) { nL[3 * si + q] = c.nL[3 * i + q]; nR[3 * si + q] = c.nR[3 * i + q]; }
+      for (let q = 0; q < 3; q++) { nL[3 * si + q] = sg * c.nL[3 * i + q]; nR[3 * si + q] = sg * c.nR[3 * i + q]; }
       segPart[si++] = c.part ?? 0;
     }
   });
   const key = seq.map((c) => c.key).sort().join('+');
   const r = { pts, n, closed, segN, nL, nR, segPart, key, part: seq[0].part, members: seq.map((c) => c.key) };
   // a run of weld-line chains (overlap lines, same mate side after orienting) stays a weld line
-  if (seq.every((c) => c.virtual && !c.flare && c.mate && c.mate === seq[0].mate)) { r.virtual = true; r.nm = seq.every((c) => c.nm); r.lap = seq.some((c) => c.lap); r.mate = seq[0].mate; r.air = seq[0].air; }
+  if (lineRun) { r.virtual = true; r.nm = seq.every((c) => c.nm); r.lap = seq.some((c) => c.lap); r.mate = seq[0].mate; r.air = seq[0].air; }
   return finalizeChain(r);
 }
 

@@ -285,6 +285,12 @@ number over 3 rays, since parity cancels on coincident faces) and makes them wel
 `mate` = buried side, whose slot already holds -(wall normal)). `getReversed` and `compose` (mergeChains) now keep `virtual/mate/nm/air`
 (mate side swaps on reverse), so several such edges merge into one weld line. SJ35896: only 1:22, 1:33-36 detected; bead 59.3 mm.
 
+## V2.3.2 – overlap lines of different kinds weld as one run
+JT: 3 mm fillet on the 66 mm tab-top line (1:52, non-manifold) + the 8 and 14.1 mm S-edges (1:34, 1:33, overlap edges) gave "Nothing is
+welded". After orienting, the members had different `mate` letters, so `compose` dropped `virtual`. Weld lines store the mate slot as
+-(mate normal); a member with the other letter is now flipped to the first member's convention by negating both slots. SJ35896:
+1:34+1:33+1:52 -> one 88.1 mm bead round the corner; S + tab line (6 edges) 125.3 mm.
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -343,4 +349,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.3.1. Older versions are not kept; use git history.
+**Current version:** V2.3.2. Older versions are not kept; use git history.
