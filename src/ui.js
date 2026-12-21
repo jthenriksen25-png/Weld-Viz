@@ -381,7 +381,7 @@ function renderEditor() {
 function editorStats() {
   const e = S.editing; if (!e) return;
   const w = e.weld, st = w.stats, el = $('#estats'), er = $('#emsg');
-  if (el) el.textContent = st && w.chainKeys.length ? `${core.weldSummary(w)} · ${st.count} bead(s) · ${fmt(st.totalLen)} total` + (st.gap ? ` · root gap ${fmt(st.gap)} bridged` : '') + (st.trimmed ? ` · stops ${fmt(st.trimmed)} short where nothing is against the edge` : '') + (st.note ? ` · ${st.note}` : '') + (st.thin ? ` · ⚠ ${fmt(st.thin.leg)} leg is over 1.5× the ${fmt(st.thin.t)} thinner member (over-welded thin stock)` : '') : 'Nothing selected yet';
+  if (el) el.textContent = st && w.chainKeys.length ? `${core.weldSummary(w)} · ${st.count} bead(s) · ${fmt(st.totalLen)} total` + (st.gap ? ` · root gap ${fmt(st.gap)} bridged` : '') + (st.trimmed ? ` · stops ${fmt(st.trimmed)} short where nothing is against the edge` : '') + (st.note ? ` · ${st.note}` : '') + (st.thin ? ` · ⚠ ${fmt(st.thin.leg)} leg is over 1.5× the ${fmt(st.thin.t)} thinner member (over-welded thin stock)` : '') + (st.crossed ? ` · stops at ${st.crossed} part(s) crossing the joint (no snipe / cope there)` : '') + (st.opening ? ` · cap centred on the ${fmt(st.opening)} opening` : '') + (st.access === 'enclosed' ? ' · ⚠ inside a closed part: no torch access' : st.access === 'tight' ? ' · ⚠ tight torch access (no straight path for a 16 mm nozzle to the root)' : '') : 'Nothing selected yet';
   if (er) er.textContent = w.errors.join(' · ');
   const pi = $('#plugInfo'); if (pi && st?.info) pi.textContent = `${st.info} · depth ${fmt(st.depth ?? 0)}`;
 }

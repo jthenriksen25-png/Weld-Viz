@@ -1,3 +1,63 @@
+# Stress cycle 3 (2026-12-21): 10 new parts, 50 welds
+
+> **Status V2.2.0:** cycle 3 cases 50/50 (first run 32/50); full harness 187/188 (only the known 13d open).
+
+Parts: `testdata/oem/cycle-2026-12-21/` (README table: flaw, catalog ID, size). Cases: `test/oem-weld/cases-c3.mjs`, expectations
+committed before the first run ("Stress cycle 3: 10 new parts + expected results"). Run: `npm run build` then
+`node test/oem-weld/run.mjs 25 26 27 28 29 30 31 32 33 34`. Harness metrics only (lean mode, no screenshots).
+
+**First run: 32 of 50 as expected.** Nested channels with a 2 mm crescent gap, saw cuts out of square, both close gussets, feather
+edge (thin note), hem flare via Between 2 faces, inside corner of overlapping walls via Between 2 faces, nut tacks, flush flange
+edge and tube-cap grooves, 4 m bar tacks and micro-joint nubs all behaved.
+
+## C3-1 Weld ran straight through a part crossing the joint (F-30, F-14; fixed V2.2.0)
+- 28a/28b: web-to-base fillet with a square-corner stiffener (no snipe) / two gussets sitting across it. Expected 2 / 3 pieces stopping at
+  their faces; got one bead through the stiffener and gussets.
+- Cause: nothing checked for a third part inside the corner. Fix: `blockedRanges` samples the open-corner point 0.4 leg off the root along
+  the bead side (from the weld side choice) and cuts the intervals where it is inside metal (edges bisected to 0.05 mm). Not applied when
+  >90% of the corner is metal (not a joint this test understands), nor to grooves, plugs, flare and Between-2-faces welds.
+
+## C3-2 Groove cap lay on the bevel, centred on the clicked edge (W-15; fixed V2.2.0)
+- 26b/26c: single-V, click the bevel top edge. Expected the cap centred over the 15.8 mm opening; got a cap centred on the edge, tilted onto
+  the bevel face (side choice was a tie between top and bevel). 26a (square groove, 2 mm gap) was centred 1 mm off.
+- Fix: `acrossGap` casts from just under the cap face across the opening; the face that sees the other part carries the cap (+3 in the side
+  score) and the cap is shifted by half the opening (`grooveRing` offset). Flush seams (no opening) unchanged.
+
+## C3-3 Plug picked on the underside was built into the mate (W-26/W-27; fixed V2.2.0)
+- 31a-c, 31e: hole loops selected where the angle/doubler lies on the base. Expected a plug filling the hole; got 55% of the bead inside the
+  base (axis taken from the face lying on the base).
+- Fix: in `buildPlug`, if metal closes the hole right beyond the loop (and the hole centre is open), the loop moves to the open face
+  (plate thickness by ray) and the axis flips. 09e (slot with the tab through it) unchanged. Harness: plug spike measured against hole
+  radius + depth + crown (a filled hole's centre is a radius from the loop), not a fillet leg.
+
+## C3-4 Split line on the weld face split the edge (F-41; fixed V2.2.0)
+- 32c: plate whose side face has a paint-mask split line at mid length; clicking the bottom edge gave 300 of 600 mm.
+- Fix: `extractEdges` does not break a chain where the face pair changes if both sides continue in the same plane (normals equal to 1e-6 and
+  same plane offset). Tangent-continuous curves (fillets, S-curves) still break.
+
+## C3-5 Tacks on a flush corner gave the butt-joint error (W-48; fixed V2.2.0)
+- 34g: 4 tacks on a flush tube end cap. Expected 4 tacks; got "looks like a butt joint" + "too short to build".
+- Fix: a tack on a joint `jointKind` calls butt (>=35%) is built groove-like (small cap). Fillet and stitch still get the warning (34d, 34f).
+
+## C3-6 Torch access not checked (F-27, F-28; added V2.2.0)
+- 33a/33e: 20 mm x 100 mm slot root; 33c: inside a closed box. Expected a note; nothing was said.
+- Added `torchAccess`: 7 samples; from 3.5 mm off the root (must be clear of metal and gaps) a 12 mm nozzle (5 rays) must have 150 mm of
+  clear line within +-60 deg across / +-50 deg along the joint; "enclosed" when none of 26 directions leads out. Note when >=60% of samples
+  fail (a member crossing the joint locally does not count). Shown in the info line. Flags 28c (gussets 10 mm apart: correct) and old
+  07d/07e, which select the brace's inner loop (inside the closed brace: correct; those cases should select the outer loop).
+
+## Expectation corrections (not app changes)
+- 25c, 26e, 33e: stitch counts. The app ("ends" pattern) welds both ends and rounds (L - stitch)/pitch to the nearest whole number, so
+  300 mm at 40 @ 100 gives 4 stitches at 86.7 pitch (expected 3). Same rule as before (14e: 280 mm -> 3 at 120). **Open question for JT:**
+  should the pitch never exceed the drawing value (round up), as AWS intermittent welds are usually read?
+- 32b, 32f: the geometry filters also picked the short end edges; 32c/32d: the click helper only looked at chain points, not segments.
+
+## Still open
+- 13d (from cycle 1). Groove fill of the V (only the cap is shown). Staggered intermittent (W-05) still not supported.
+- No visual check of the new beads (lean mode).
+
+---
+
 # Stress cycle 2 (2026-12-19): 11 new parts, 56 welds
 
 > **Status V2.1.2:** cycle 2 cases 56/56 (before fixes 54/56); full harness 137/138 (only the known 13d open).

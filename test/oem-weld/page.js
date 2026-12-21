@@ -12,6 +12,8 @@ T.touch = (a, b, gap = 1, f = null) => {
 };
 T.info = (keys) => keys.map((k) => { const c = __weld.S.chainsByKey.get(k); return { k, L: +c.length.toFixed(1), closed: !!c.closed, p0: c.pts.slice(0, 3).map((v) => +v.toFixed(1)) }; });
 T.chainsNear = (a, p, r) => { a = typeof a === 'string' ? T.partIdx(a) : a; return __weld.S.parts[a].chains.filter((ch) => pts(ch).some((q) => Math.hypot(q[0]-p[0], q[1]-p[1], q[2]-p[2]) < r)).map((c) => c.key); };
+// chains of part a passing within r of point p (segment distance: what a click at p picks)
+T.chainsAt = (a, p, r) => __weld.S.parts[a].chains.filter((ch) => { const P = pts(ch); for (let j = 0; j + 1 < P.length; j++) { const A = P[j], B = P[j+1]; const ab = [B[0]-A[0], B[1]-A[1], B[2]-A[2]], ap = [p[0]-A[0], p[1]-A[1], p[2]-A[2]]; const l2 = ab[0]**2+ab[1]**2+ab[2]**2 || 1; const u = Math.max(0, Math.min(1, (ap[0]*ab[0]+ap[1]*ab[1]+ap[2]*ab[2]) / l2)); if (Math.hypot(ap[0]-u*ab[0], ap[1]-u*ab[1], ap[2]-u*ab[2]) < r) return true; } return false; }).map((c) => c.key);
 T.clear = () => { const c = __weld.core; for (const w of [...__weld.S.welds]) c.removeWeld(w); __weld.S.editing = null; };
 // build one weld and measure it
 T.start = (type, keys = [], params = {}, opts = {}) => {
@@ -76,7 +78,9 @@ T.build = () => {
         gapN++; let best = 1e9; for (const v of near) best = Math.min(best, T.distTo(mate, v)); if (best > gapMax) gapMax = best; if (best > 0.3) gapBad++; } } }
   out.gapPts = gapN; out.gapBad = gapBad; out.gapMax = +gapMax.toFixed(2);
   g.computeBoundingBox();
-  Object.assign(out, { mesh: true, tris: nT, nan, spikeMax: +spike.toFixed(1), spikeLegs: +(spike / maxLeg).toFixed(2), farPct: +(100 * far / sampled).toFixed(1), deepInMetalPct: +(100 * deep / sampled).toFixed(1), openEdges: open, openOffMetal: open - openOnMetal, nonManifold: nonman, degen, pieces: roots.size,
+  // a plug fills the whole hole: its far points are a hole radius + depth + crown from the loop, not a fillet leg
+  const plugRef = () => { let r = 0; for (const k of w.chainKeys) { const P = pts(S.chainsByKey.get(k)); for (const a of P) for (const b of P) r = Math.max(r, Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]) / 2); } return Math.min(r, 40) + ((w.stats && w.stats.depth) || 0) + (w.params.crown || 0); };
+  Object.assign(out, { mesh: true, tris: nT, nan, spikeMax: +spike.toFixed(1), spikeLegs: +(spike / (type === 'plug' ? Math.max(maxLeg, plugRef()) : maxLeg)).toFixed(2), farPct: +(100 * far / sampled).toFixed(1), deepInMetalPct: +(100 * deep / sampled).toFixed(1), openEdges: open, openOffMetal: open - openOnMetal, nonManifold: nonman, degen, pieces: roots.size,
     bb: [g.boundingBox.min.toArray().map((v) => +v.toFixed(1)), g.boundingBox.max.toArray().map((v) => +v.toFixed(1))] });
   return out;
 };

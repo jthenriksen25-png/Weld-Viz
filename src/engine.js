@@ -40,6 +40,7 @@ export function extractEdges(positions, index, faceIds, opts = {}) {
   const nW = wp.length / 3;
   const nT = index ? index.length / 3 : nVert / 3;
   const triN = new Float32Array(nT * 3);
+  const triV = new Int32Array(nT);
 
   const emap = new Map();
   const eLo = [], eHi = [], eF = [], eR = [], eBad = [];
@@ -65,6 +66,7 @@ export function extractEdges(positions, index, faceIds, opts = {}) {
     const l = Math.hypot(nx, ny, nz);
     if (l < 1e-18) continue;
     triN[3 * t] = nx / l; triN[3 * t + 1] = ny / l; triN[3 * t + 2] = nz / l;
+    triV[t] = a;
     addEdge(a, b, t); addEdge(b, c, t); addEdge(c, a, t);
   }
   emap.clear();
@@ -100,7 +102,15 @@ export function extractEdges(positions, index, faceIds, opts = {}) {
     // a fillet / rounded corner is its own edge: break the chain where the faces carrying the edge change
     if (faceIds) {
       const pr = (fi) => { const a = faceIds[eF[feats[fi]]], b = faceIds[eR[feats[fi]]]; return a < b ? a + ':' + b : b + ':' + a; };
-      if (pr(list[0]) !== pr(list[1])) nodes.add(v);
+      // ...but a face split by a split line / imprint (same plane on both sides of the vertex) is still one straight edge
+      const nd = (t, u) => {
+        if (triN[3 * t] * triN[3 * u] + triN[3 * t + 1] * triN[3 * u + 1] + triN[3 * t + 2] * triN[3 * u + 2] < 1 - 1e-6) return false;
+        const a = triV[t], b = triV[u]; // same plane, not just parallel (a tangent-continuous curve is not a split line)
+        return Math.abs(triN[3 * t] * (wp[3 * a] - wp[3 * b]) + triN[3 * t + 1] * (wp[3 * a + 1] - wp[3 * b + 1]) + triN[3 * t + 2] * (wp[3 * a + 2] - wp[3 * b + 2])) < 1e-5 * diag;
+      };
+      const e0 = feats[list[0]], e1 = feats[list[1]];
+      const coplanar = (nd(eF[e0], eF[e1]) && nd(eR[e0], eR[e1])) || (nd(eF[e0], eR[e1]) && nd(eR[e0], eF[e1]));
+      if (pr(list[0]) !== pr(list[1]) && !coplanar) nodes.add(v);
     }
   }
 
@@ -628,7 +638,7 @@ function filletRing(P, f, nB, a, b, conv, ripAmp, phase, chk) {
   return { ring, root: P.clone() };
 }
 
-function grooveRing(P, f, w, h, ripAmp, phase) {
+function grooveRing(P, f, w, h, ripAmp, phase, off = 0) {
   const nT = f.nM, nO = f.nS;
   const c = nT.dot(nO);
   const dIn = nO.clone().multiplyScalar(-1).addScaledVector(nT, c);
@@ -638,7 +648,7 @@ function grooveRing(P, f, w, h, ripAmp, phase) {
   const ring = [];
   for (let k = 0; k <= N_SEG; k++) {
     const u = k / N_SEG, s = (0.5 - u) * w;
-    ring.push(P.clone().addScaledVector(dIn, s).addScaledVector(nT, hh * Math.cos((Math.PI * s) / w)));
+    ring.push(P.clone().addScaledVector(dIn, s - off).addScaledVector(nT, hh * Math.cos((Math.PI * s) / w)));
   }
   return { ring, root: P.clone() };
 }
@@ -1220,6 +1230,106 @@ function jointKind(ch, ctx, maxD) {
 
 // thickness of the thinner member at an edge (median of a few samples): own part through either of the edge's faces
 // (the smaller: a plate's thickness, not its height), the mate straight through from the root
+// width of the root opening seen from a groove edge: from just under the cap face (nM), across to the other part, along the
+// cap face and away from the own plate. null = nothing across (or a flush seam)
+function acrossGap(P, nM, nS, ctx, maxD) {
+  const dIn = nS.clone().multiplyScalar(-1).addScaledVector(nM, nM.dot(nS));
+  if (dIn.lengthSq() < 1e-8) return null;
+  dIn.normalize();
+  const q = P.clone().addScaledVector(nM, -0.05).addScaledVector(dIn, -0.1);
+  if (ctx.isInside(q)) return null;
+  const d = ctx.castRay(q, dIn.negate(), maxD);
+  return d == null ? null : d + 0.1;
+}
+
+// the open corner direction (where the bead sits) at k samples: from the face against the mate (nS) toward the face carrying
+// the bead (nM), as chosen for the weld side
+function cornerDirs(ch, ctx, leg, k, mating) {
+  const S = [];
+  for (let i = 0; i < k; i++) {
+    const s = ch.length * (i + 0.5) / k, sm = sampleAt(ch, s);
+    const d = mating === 'L' ? sm.nr.clone().sub(sm.nl) : sm.nl.clone().sub(sm.nr);
+    if (d.lengthSq() < 1e-8) { S.push(null); continue; }
+    S.push({ s, p: sm.p, d: d.normalize() });
+  }
+  return S;
+}
+
+// stretches of the edge where another part fills the corner the bead would sit in (a member crossing the joint)
+function blockedRanges(ch, ctx, leg, mating) {
+  const L = ch.length, step = Math.max(0.5, Math.min(2, leg / 3)), k = Math.min(2000, Math.max(8, Math.ceil(L / step)));
+  const S = cornerDirs(ch, ctx, leg, k, mating);
+  const dOf = (s) => { const i = Math.max(0, Math.min(k - 1, Math.floor((s / L) * k))); return S[i] && S[i].d; };
+  const inside = (s) => { const d = dOf(s); return d ? ctx.isInside(sampleAt(ch, s).p.addScaledVector(d, 0.4 * leg)) : false; };
+  const flags = S.map((x) => !!x && ctx.isInside(x.p.clone().addScaledVector(x.d, 0.4 * leg)));
+  const n = flags.filter(Boolean).length;
+  if (!n || n > 0.9 * k) return []; // nothing in the way, or the whole corner is metal (not a joint this test understands)
+  const edge = (lo, hi, loIn) => { for (let j = 0; j < 12; j++) { const m = (lo + hi) / 2; if (inside(m) === loIn) lo = m; else hi = m; } return (lo + hi) / 2; };
+  const out = [];
+  for (let i = 0; i < k; i++) {
+    if (!flags[i]) continue;
+    let j = i; while (j + 1 < k && flags[j + 1]) j++;
+    const sA = S[i].s, sB = S[j].s;
+    const x0 = i === 0 ? 0 : edge(S[i - 1].s, sA, false), x1 = j === k - 1 ? L : edge(sB, S[j + 1].s, true);
+    out.push([x0, x1]); i = j;
+  }
+  return out;
+}
+
+// can a torch (straight, ~16 mm nozzle, 150 mm long) reach the root? 'enclosed' = inside a closed part, 'tight' = no straight path
+function torchAccess(ch, ctx, leg, mating) {
+  const S = cornerDirs(ch, ctx, leg, 7, mating).filter(Boolean);
+  if (!S.length) return null;
+  const R = 6, LEN = 150, rank = { ok: 3, tight: 2, enclosed: 1 };
+  // one side of the edge: 'ok' | 'tight' | 'enclosed', or null when that side is metal (not where the bead is)
+  const look = (p, d0, tt) => {
+    const d = d0.clone().addScaledVector(tt, -d0.dot(tt)).normalize(), e = new V().crossVectors(tt, d);
+    const q0 = p.clone().addScaledVector(d, 0.5 * leg + 0.5);
+    // the start point must be out in the open corner (not in metal, not squeezed into a fit-up gap next to the root)
+    if (ctx.isInside(q0) || (ctx.nearestNormal && ctx.nearestNormal(q0, -1, Math.min(1.2, 0.3 * leg)))) return null;
+    // enclosed: no way out in any direction (26 directions over the whole sphere)
+    let free = false;
+    for (let a = -1; a <= 1 && !free; a++) for (let b = -1; b <= 1 && !free; b++) for (let c = -1; c <= 1 && !free; c++) {
+      if (!a && !b && !c) continue;
+      const u = d.clone().multiplyScalar(a).addScaledVector(e, b).addScaledVector(tt, c).normalize();
+      if (!ctx.isInside(q0.clone().addScaledVector(u, 0.05)) && ctx.castRay(q0, u, 4 * (ctx.diag || 1000)) === null) free = true;
+    }
+    if (!free) return 'enclosed';
+    for (const ca of [0, 15, -15, 30, -30, 45, -45, 60, -60]) for (const ta of [0, 30, -30, 50, -50]) {
+      const A = (ca * Math.PI) / 180, B = (ta * Math.PI) / 180;
+      const u = d.clone().multiplyScalar(Math.cos(A)).addScaledVector(e, Math.sin(A)).multiplyScalar(Math.cos(B)).addScaledVector(tt, Math.sin(B)).normalize();
+      const e2 = new V().crossVectors(u, tt); if (e2.lengthSq() < 1e-6) continue; e2.normalize();
+      const t2 = new V().crossVectors(e2, u).normalize();
+      const tip = q0.clone().addScaledVector(u, 12);
+      let clear = true;
+      for (const off of [[0, 0], [R, 0], [-R, 0], [0, R], [0, -R]]) {
+        const o = tip.clone().addScaledVector(e2, off[0]).addScaledVector(t2, off[1]);
+        if (ctx.isInside(o)) { clear = false; break; }
+        const h = ctx.castRay(o, u, LEN);
+        if (h !== null && h < LEN) { clear = false; break; }
+      }
+      if (clear) return 'ok';
+    }
+    return 'tight';
+  };
+  let tight = 0, encl = 0, n = 0;
+  for (const x of S) {
+    const sm = sampleAt(ch, x.s), tt = sm.t.clone();
+    if (tt.lengthSq() < 1e-8) continue;
+    tt.normalize();
+    // judge the side chosen for the bead, and the other side too: the better one counts (a wrong side guess never raises a note)
+    const r = [look(x.p, x.d, tt), look(x.p, x.d.clone().negate(), tt)].filter(Boolean).sort((a, b) => rank[b] - rank[a])[0];
+    if (!r) continue;
+    n++;
+    if (r === 'enclosed') encl++; else if (r === 'tight') tight++;
+  }
+  // only when most of the joint is affected (a member crossing the joint blocks the torch locally, the welder angles past it)
+  const need = Math.max(2, Math.ceil(0.6 * S.length));
+  if (encl >= need) return 'enclosed';
+  if (tight + encl >= need) return 'tight';
+  return null;
+}
+
 function memberThickness(ch, ctx, maxD) {
   const ts = [];
   for (const fr of [0.2, 0.5, 0.8]) {
@@ -1309,7 +1419,10 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
     if (fl) stats.legMax = Math.max(stats.legMax || 0, fl.legA, fl.legB);
     if (type === 'plug') { buildPlug(chain, p, weld, ctx, mb, dims, errors, stats, dimOff, closedSolid); continue; }
 
-    const grooveLike = type === 'groove' || (!!chain.butt && (type === 'stitch' || type === 'tack'));
+    // tacks on a flush butt / outside-corner seam are normal shop practice: build them as small caps, not as an error
+    const jk0 = type === 'tack' && !chain0.flare && !chain.virtual && !chain.butt ? jointKind(chain, ctx, maxD) : null;
+    const buttTack = !!(jk0 && jk0.butt >= 0.35);
+    const grooveLike = type === 'groove' || buttTack || (!!chain.butt && (type === 'stitch' || type === 'tack'));
     const gW = p.width ?? 2 * maxLegAll, gH = p.height ?? Math.max(0.8, 0.25 * maxLegAll);
     const skey = (grooveLike ? 'g:' : 'f:') + chain.key;
     let sideAbs = weld.sides[skey];
@@ -1333,6 +1446,8 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
           for (const m of ['L', 'R']) {
             const nM = m === 'L' ? sm.nl : sm.nr, nS = m === 'L' ? sm.nr : sm.nl;
             if (grooveLike) {
+              // the cap sits on the face that looks across the root opening / V-prep to the other part (not on the bevel)
+              if (type === 'groove' && ctx.castRay && acrossGap(sm.p, nM, nS, ctx, 1.5 * gW + 5) !== null) score[m] += 3;
               if (!ctx.isInside(sm.p.clone().addScaledVector(nM, eps))) score[m] += 2;
               if (ctx.isInside(sm.p.clone().addScaledVector(nS, eps))) score[m] += 1;
               score[m] += 0.1 * nM.y;
@@ -1414,6 +1529,22 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
         if (st + a0 > L + 1e-6 && !canWrap) { intervals.push([st, L]); intervals.push([0, st + a0 - L]); } else intervals.push([st, st + a0]);
       }
     }
+    if (!grooveLike && type !== 'plug' && !chain.virtual && !chain0.flare && ctx.isInside && intervals.length) {
+      // a part sitting across the joint (stiffener with a square corner, no snipe; overlapping wall): the weld stops at its faces
+      const bl = blockedRanges(ch, ctx, maxLegAll, mating);
+      if (bl.length) {
+        const out = [];
+        for (const [a, b] of intervals) {
+          let cur = [[a, b]];
+          for (const [x, y] of bl) cur = cur.flatMap(([u, v]) => (y <= u || x >= v ? [[u, v]] : [[u, x], [y, v]]).filter(([m, n]) => n - m > 0.5));
+          out.push(...cur);
+        }
+        if (out.length !== intervals.length || out.some(([u, v], i) => !intervals[i] || Math.abs(u - intervals[i][0]) + Math.abs(v - intervals[i][1]) > 1e-3)) stats.crossed = (stats.crossed || 0) + bl.length;
+        intervals = out;
+        if (!intervals.length) { errors.push('Another part sits across this whole joint – nothing to weld here'); continue; }
+      }
+      if (ctx.castRay && !stats.access) { const ac = torchAccess(ch, ctx, maxLegAll, mating); if (ac) stats.access = ac; }
+    }
     if (!intervals.length) { errors.push('Nothing fits between the start and end locations'); continue; }
     const fullLoop0 = ch.closed && s0 < 1e-6 && s1 > L - 1e-6;
     let badFrames = 0;
@@ -1467,7 +1598,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
     }
     if (!chain0.flare && !chain.virtual && (type === 'groove' || type === 'fillet' || type === 'stitch' || type === 'tack') && !chain.butt) {
       // wrong weld type for the joint: a fillet on a flush butt/mitre seam, or a groove cap on a T/fillet joint
-      const jk = jointKind(chain, ctx, maxD);
+      const jk = type === 'tack' ? jk0 : jointKind(chain, ctx, maxD);
       if (jk && !grooveLike && jk.butt >= 0.35) errors.push('This looks like a butt joint (parts end to end, flush) – a Groove weld fits it; a fillet has no corner to sit in');
       if (jk && type === 'groove' && jk.butt < 0.1 && jk.mated > 0.6) errors.push('This looks like a T / fillet joint (one part against the face of the other) – use a Fillet weld; a groove cap does not fit it');
     }
@@ -1482,6 +1613,18 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
       if (buried >= 2) { errors.push('That side is against another part – there is no room for a cap there'); continue; }
     }
 
+    // groove cap over a root opening / V-prep: centre it on the opening, not on the clicked edge (one side of the gap)
+    let gOff = 0;
+    if (type === 'groove' && ctx.castRay && ctx.isInside && !chain.virtual) {
+      const gs = [];
+      for (const fr of [0.25, 0.5, 0.75]) {
+        const sm = sampleAt(ch, ch.length * fr), f = segFrame(ch, sm.seg, mating);
+        gs.push(acrossGap(sm.p, f.nM, f.nS, ctx, 1.5 * gW + 5) || 0);
+      }
+      gs.sort((x, y) => x - y);
+      const g = gs.length ? gs[gs.length >> 1] : 0;
+      if (g > 0.2 && g < 1.5 * gW) { gOff = g / 2; stats.opening = g; }
+    }
     for (const [a, b] of intervals) {
       const fullLoop = fullLoop0 && a < 1e-6 && b > L - 1e-6;
       if (useSweep) {
@@ -1548,7 +1691,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
         const ringAt = (s) => {
           const P = f.p0.clone().addScaledVector(f.t, s - ch.cum[i]);
           const phase = ((s - a) / ripPeriod) * Math.PI * 2;
-          return grooveLike ? grooveRing(P, f, gW, gH, ripAmp, phase) : filletRing(P, f, nB, legA, legB, fl ? 0.35 * p.convex : p.convex, ripAmp, phase, chk);
+          return grooveLike ? grooveRing(P, f, gW, gH, ripAmp, phase, gOff) : filletRing(P, f, nB, legA, legB, fl ? 0.35 * p.convex : p.convex, ripAmp, phase, chk);
         };
         const sv = [lo];
         if (maxStep) { const k = Math.ceil((hi - lo) / maxStep); for (let m = 1; m < k; m++) sv.push(lo + ((hi - lo) * m) / k); }
@@ -1697,6 +1840,21 @@ function buildPlug(chain, p, weld, ctx, mb, dims, errors, stats, dimOff, closedS
 
   const pts = [];
   for (let i = 0; i < n; i++) pts.push(new V(chain.pts[3 * i], chain.pts[3 * i + 1], chain.pts[3 * i + 2]));
+  // the loop picked on the hidden side (where the plate lies on its mate): the mate closes the hole there, so the open end
+  // is the other way - move to the loop on the open face (plate thickness away) and fill from the mate up to it
+  if (ctx.castRay && !weld.flip) {
+    const d0 = ctx.isInside(c.clone().addScaledVector(axis, -0.01)) ? null : ctx.castRay(c.clone().addScaledVector(axis, -0.01), axis, 1);
+    if (d0 !== null && d0 < 0.3) {
+      const r = pts[0].clone().sub(c).normalize();
+      const q = pts[0].clone().addScaledVector(r, 0.05).addScaledVector(axis, -0.05);
+      const t = ctx.castRay(q, axis.clone().negate(), 200);
+      if (t !== null && t > 0.05) {
+        const sh = axis.clone().multiplyScalar(-(t + 0.05));
+        c.add(sh); for (const q2 of pts) q2.add(sh);
+        axis.negate();
+      }
+    }
+  }
   let depth = weld.autoDepth[chain.key];
   if (depth === undefined) {
     depth = 6;
