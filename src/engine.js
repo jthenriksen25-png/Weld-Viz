@@ -43,17 +43,21 @@ export function extractEdges(positions, index, faceIds, opts = {}) {
   const triV = new Int32Array(nT);
 
   const emap = new Map();
-  const eLo = [], eHi = [], eF = [], eR = [], eBad = [];
+  const eLo = [], eHi = [], eF = [], eR = [], eBad = [], eNM = [];
+  const many = new Map(); // non-manifold edge -> every triangle on it, with its direction (true = lo->hi)
   const addEdge = (u, v, t) => {
     const lo = u < v ? u : v, hi = u < v ? v : u;
     const key = lo * nW + hi;
     let idx = emap.get(key);
     if (idx === undefined) {
       idx = eLo.length; emap.set(key, idx);
-      eLo.push(lo); eHi.push(hi); eF.push(-1); eR.push(-1); eBad.push(0);
+      eLo.push(lo); eHi.push(hi); eF.push(-1); eR.push(-1); eBad.push(0); eNM.push(0);
     }
-    if (u < v) { if (eF[idx] === -1) eF[idx] = t; else eBad[idx] = 1; }
-    else { if (eR[idx] === -1) eR[idx] = t; else eBad[idx] = 1; }
+    const fw = u < v, taken = fw ? eF[idx] !== -1 : eR[idx] !== -1;
+    if (taken || eBad[idx]) {
+      if (!eBad[idx]) { many.set(idx, [eF[idx] >= 0 && { t: eF[idx], fw: true }, eR[idx] >= 0 && { t: eR[idx], fw: false }].filter(Boolean)); eBad[idx] = 1; }
+      many.get(idx).push({ t, fw });
+    } else if (fw) eF[idx] = t; else eR[idx] = t;
   };
 
   for (let t = 0; t < nT; t++) {
@@ -71,6 +75,40 @@ export function extractEdges(positions, index, faceIds, opts = {}) {
   }
   emap.clear();
 
+  // an edge shared by more than two triangles: two walls of one body (or two bodies) meet along a line, e.g. a closed
+  // sheet-metal corner where the flanges only touch at the inside corner. Around the edge the triangles alternate metal /
+  // air; every air sector narrower than ~170 deg becomes its own edge between the two faces that bound it.
+  for (const [idx, list] of many) {
+    const a = eLo[idx], b = eHi[idx];
+    const d = [wp[3 * b] - wp[3 * a], wp[3 * b + 1] - wp[3 * a + 1], wp[3 * b + 2] - wp[3 * a + 2]], dl = Math.hypot(...d);
+    if (dl < 1e-12) continue;
+    d[0] /= dl; d[1] /= dl; d[2] /= dl;
+    let e1 = Math.abs(d[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const dd = e1[0] * d[0] + e1[1] * d[1] + e1[2] * d[2];
+    e1 = [e1[0] - dd * d[0], e1[1] - dd * d[1], e1[2] - dd * d[2]]; const l1 = Math.hypot(...e1); e1 = e1.map((x) => x / l1);
+    const e2 = [d[1] * e1[2] - d[2] * e1[1], d[2] * e1[0] - d[0] * e1[2], d[0] * e1[1] - d[1] * e1[0]];
+    const items = [];
+    for (const it of list) {
+      const t = it.t, ia = index ? index[3 * t] : 3 * t, ib = index ? index[3 * t + 1] : 3 * t + 1, ic = index ? index[3 * t + 2] : 3 * t + 2;
+      const o = [vid[ia], vid[ib], vid[ic]].find((v) => v !== a && v !== b);
+      if (o === undefined) continue;
+      const w = [wp[3 * o] - wp[3 * a], wp[3 * o + 1] - wp[3 * a + 1], wp[3 * o + 2] - wp[3 * a + 2]];
+      const ang = Math.atan2(w[0] * e2[0] + w[1] * e2[1] + w[2] * e2[2], w[0] * e1[0] + w[1] * e1[1] + w[2] * e1[2]);
+      const n = [triN[3 * t], triN[3 * t + 1], triN[3 * t + 2]];
+      // air on the side the normal points: +angle if n ~ d x w
+      const dxw = [d[1] * w[2] - d[2] * w[1], d[2] * w[0] - d[0] * w[2], d[0] * w[1] - d[1] * w[0]];
+      items.push({ t, fw: it.fw, ang, up: n[0] * dxw[0] + n[1] * dxw[1] + n[2] * dxw[2] > 0 });
+    }
+    items.sort((p, q) => p.ang - q.ang);
+    for (let k = 0; k < items.length; k++) {
+      const A = items[k], B = items[(k + 1) % items.length];
+      if (!A.up || B.up || A.fw === B.fw) continue; // not an air sector between two facing walls
+      let span = B.ang - A.ang; if (span <= 0) span += 2 * Math.PI;
+      if (span > (170 * Math.PI) / 180 || span < 1e-3) continue;
+      eLo.push(a); eHi.push(b); eF.push(A.fw ? A.t : B.t); eR.push(A.fw ? B.t : A.t); eBad.push(0); eNM.push(1);
+    }
+  }
+
   // sharp edges
   const feats = [];
   for (let idx = 0; idx < eLo.length; idx++) {
@@ -82,23 +120,28 @@ export function extractEdges(positions, index, faceIds, opts = {}) {
     feats.push(idx);
   }
 
+  // lines from non-manifold edges only connect to their own kind (same two faces), never to the ordinary edges there
+  const clsOf = (fi) => { const idx = feats[fi]; if (!eNM[idx]) return ''; const x = faceIds ? faceIds[eF[idx]] : eF[idx], y = faceIds ? faceIds[eR[idx]] : eR[idx]; return '|' + x + ':' + y; };
+  const vkey = (v, fi) => v + clsOf(fi);
   const adj = new Map();
   feats.forEach((idx, fi) => {
     for (const v of [eLo[idx], eHi[idx]]) {
-      let l = adj.get(v); if (!l) { l = []; adj.set(v, l); } l.push(fi);
+      const k = vkey(v, fi);
+      let l = adj.get(k); if (!l) { l = []; adj.set(k, l); } l.push(fi);
     }
   });
   const other = (fi, v) => (eLo[feats[fi]] === v ? eHi[feats[fi]] : eLo[feats[fi]]);
   const nodes = new Set();
-  for (const [v, list] of adj) {
-    if (list.length !== 2) { nodes.add(v); continue; }
+  for (const [vk, list] of adj) {
+    const v = parseInt(vk, 10);
+    if (list.length !== 2) { nodes.add(vk); continue; }
     const o0 = other(list[0], v), o1 = other(list[1], v);
     let dx1 = wp[3 * v] - wp[3 * o0], dy1 = wp[3 * v + 1] - wp[3 * o0 + 1], dz1 = wp[3 * v + 2] - wp[3 * o0 + 2];
     let dx2 = wp[3 * o1] - wp[3 * v], dy2 = wp[3 * o1 + 1] - wp[3 * v + 1], dz2 = wp[3 * o1 + 2] - wp[3 * v + 2];
     const l1 = Math.hypot(dx1, dy1, dz1), l2 = Math.hypot(dx2, dy2, dz2);
     if (l1 < 1e-12 || l2 < 1e-12) continue;
     const c = (dx1 * dx2 + dy1 * dy2 + dz1 * dz2) / (l1 * l2);
-    if (c < cosBrk) { nodes.add(v); continue; }
+    if (c < cosBrk) { nodes.add(vk); continue; }
     // a fillet / rounded corner is its own edge: break the chain where the faces carrying the edge change
     if (faceIds) {
       const pr = (fi) => { const a = faceIds[eF[feats[fi]]], b = faceIds[eR[feats[fi]]]; return a < b ? a + ':' + b : b + ':' + a; };
@@ -110,7 +153,7 @@ export function extractEdges(positions, index, faceIds, opts = {}) {
       };
       const e0 = feats[list[0]], e1 = feats[list[1]];
       const coplanar = (nd(eF[e0], eF[e1]) && nd(eR[e0], eR[e1])) || (nd(eF[e0], eR[e1]) && nd(eR[e0], eF[e1]));
-      if (pr(list[0]) !== pr(list[1]) && !coplanar) nodes.add(v);
+      if (pr(list[0]) !== pr(list[1]) && !coplanar) nodes.add(vk);
     }
   }
 
@@ -124,15 +167,15 @@ export function extractEdges(positions, index, faceIds, opts = {}) {
       const w = other(fi, v);
       verts.push(w);
       if (w === start) { closed = true; break; }
-      if (nodes.has(w)) break;
-      const list = adj.get(w);
+      if (nodes.has(vkey(w, fi))) break;
+      const list = adj.get(vkey(w, fi));
       const next = list[0] === fi ? list[1] : list[0];
       if (used[next]) break;
       v = w; fi = next;
     }
     walks.push({ verts, fis, closed });
   };
-  for (const v of nodes) for (const fi of adj.get(v)) if (!used[fi]) walk(v, fi);
+  for (const vk of nodes) for (const fi of adj.get(vk)) if (!used[fi]) walk(parseInt(vk, 10), fi);
   for (let fi = 0; fi < feats.length; fi++) if (!used[fi]) walk(eLo[feats[fi]], fi);
 
   const chains = [];
@@ -156,6 +199,13 @@ export function extractEdges(positions, index, faceIds, opts = {}) {
       for (let k = 0; k < 3; k++) { nL[3 * i + k] = triN[3 * left + k]; nR[3 * i + k] = triN[3 * right + k]; }
     }
     const ch = { pts, n, closed: w.closed, segN, nL, nR };
+    if (eNM[feats[w.fis[0]]]) {
+      // both faces point into the air sector: make it a weld line like Between 2 faces (left face carries a leg, the
+      // right face's plane is the mate), which also works when both faces are on one body
+      ch.nm = true; ch.virtual = true; ch.mate = 'R';
+      ch.air = [nL[0] + nR[0], nL[1] + nR[1], nL[2] + nR[2]];
+      for (let i = 0; i < 3 * segN; i++) nR[i] = -nR[i];
+    }
     finalizeChain(ch);
     const ci = chains.length;
     chains.push(ch);
@@ -619,8 +669,9 @@ function filletRing(P, f, nB, a, b, conv, ripAmp, phase, chk) {
       }
     }
   }
-  const A = A0 || P.clone().addScaledVector(dS, a);
-  const B = P.clone().addScaledVector(dB, b);
+  let A = A0 || P.clone().addScaledVector(dS, a);
+  let B = P.clone().addScaledVector(dB, b);
+  if (chk && chk.snap) { A = chk.snap(A) || A; B = chk.snap(B) || B; } // toes on the metal (leg stopped near a curved face)
   const ab = B.clone().sub(A);
   const abLen = ab.length();
   const abHat = ab.clone().divideScalar(abLen || 1);
@@ -1687,10 +1738,12 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
         }
         const useTrim = p.trim && ctx.sDist && !grooveLike && !fl; // flare legs run along chords inside the round part: no surface check
         const pi_ = partOf(ch, i), tol = Math.max(0.02, (ctx.diag || 100) * 1e-5);
+        // a leg on a face that curves away (bend radius above an overlapping tab) may stand off it a little before it stops
+        const tolV = Math.max(tol, 0.12 * Math.max(legA, legB));
         // Between 2 faces (virtual line): the second face may be on the same body (closed sheet-metal corner), so its leg
         // is checked against any part, and neither leg wraps over an edge: the bead fills the corner between the two faces
         const chk = !useTrim ? null : chain.virtual
-          ? { wrap: null, sOK: (q) => ctx.sDist(q, pi_) <= tol, bOK: (q) => Math.min(ctx.sDist(q, pi_), ctx.bDist(q, pi_)) <= tol }
+          ? { wrap: null, snap: ctx.snap, sOK: (q) => ctx.sDist(q, pi_) <= tolV, bOK: (q) => Math.min(ctx.sDist(q, pi_), ctx.bDist(q, pi_)) <= tolV }
           : { wrap: ctx.sNormal ? (q) => ctx.sNormal(q, pi_) : null, sOK: (q) => ctx.sDist(q, pi_) <= tol, bOK: nB ? (q) => ctx.bDist(q, pi_) <= tol : null };
         const ringAt = (s) => {
           const P = f.p0.clone().addScaledVector(f.t, s - ch.cum[i]);
@@ -2072,7 +2125,7 @@ export function splitAtForeignNodes(chainsPerPart, tol = 0.05) {
       const flush = () => {
         if (pts.length >= 6) {
           const n = pts.length / 3;
-          out.push(finalizeChain({ pts: Float32Array.from(pts), n, closed: false, segN: n - 1, nL: Float32Array.from(nl), nR: Float32Array.from(nr), part: c.part }));
+          out.push(finalizeChain({ pts: Float32Array.from(pts), n, closed: false, segN: n - 1, nL: Float32Array.from(nl), nR: Float32Array.from(nr), part: c.part, nm: c.nm, virtual: c.virtual, mate: c.mate, air: c.air }));
         }
       };
       for (let i = 0; i < c.segN; i++) {

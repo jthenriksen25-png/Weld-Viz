@@ -31,7 +31,7 @@ decimal inches and fractional inches). Uses SolidWorks and Fusion. He is now usi
   dimension/plane pick flows (`S.pickRef`, `S.pickPlane`, `hitFace`, `planeOfTris`), exports wiring, `notify()` toasts.
 - `ui.js`: panels (editor, weld list, toolbar), unit-aware length fields (`lenInput`), `dimRow`, hints, keyboard.
 - `util.js`: units (`mm` | decimal `in` | fractional `frac`), `parseLen` (accepts 6, 6.5, 1/4, 1-1/4, 3/16", 6mm, 2cm).
-- `facepair.js`: weld line between two picked faces. `dims.js`: dimension lines + labels. `export.js`: writers.
+- `facepair.js`: weld line between two picked faces. `intersect.js`: lines where bodies cross each other. `dims.js`: dimension lines + labels. `export.js`: writers.
 - `state.js`: shared state `S`, persists unit choice in localStorage `weldviz.units`.
 
 ## Weld types and features
@@ -262,6 +262,21 @@ JT: "make it look a little nicer". `buildPlug` fill: loop resampled evenly (`res
 smoothed loop, height across the hole = harmonic (Laplace) surface spanning the loop's own heights (a loop bent over a bend gives a bent
 fill, not a cone to the centre), plus a parabolic crown, closed by a small centre fan (no star point). Plug harness cases pass.
 
+## V2.3.0 – edge lines where bodies touch / overlap / intersect (no modelled edge)
+JT (SJ35896 part 1.2): a doubled tab lies against the wall (one body overlapping itself); the tab's top meets the wall along a line
+with no edge, so it could not be welded. Asked for edge lines wherever solid bodies intersect.
+- **Non-manifold lines** (`extractEdges`): a mesh edge shared by >2 triangles (walls of one body meeting along a line: doubled tab,
+  closed origami corner) is split into its air sectors (triangles sorted around the edge; sector < 170 deg between two facing walls).
+  Each becomes a chain (`ch.nm`, `virtual`, `mate:'R'`, `air` = open direction), joined only with lines of the same face pair. Built
+  like a Between-2-faces line. `pickEdge`: of two lines on the same spot (inside corner vs outside V) the one whose open side faces the
+  camera wins. SJ35896: 1:52 (the 66 mm tab line), 1:51, and inside corner + V of both 1.4 corners.
+- **Intersection lines between bodies** (`src/intersect.js`, `intersectionChains`, called in `detectEdges`): triangle/triangle
+  crossings (grid), joined into lines per pair of bodies, dropped where they run along an existing edge (parts that just touch);
+  same Between-2-faces convention (bead in front of both surfaces). Skipped above 400k triangles.
+- Virtual-line beads: legs may stand off a face that curves away by 0.12 leg before they stop, and both toes are snapped onto the metal
+  (fillet from the tab top up the bend radius).
+- npm test pass; OEM harness 187/188 (13d unchanged).
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -320,4 +335,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.2.6. Older versions are not kept; use git history.
+**Current version:** V2.3.0. Older versions are not kept; use git history.

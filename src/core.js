@@ -12,6 +12,7 @@ import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-
 import { extractEdges, splitAtForeignNodes, buildWeld, makeTester, defaultParams, TYPE_DEFAULTS } from './engine.js';
 import { S, THEMES, hooks, clone, weldColor } from './state.js';
 import { faceFaceChain } from './facepair.js';
+import { intersectionChains } from './intersect.js';
 import { finalizeChain, mergeChains, getReversed, projectToPath, solvePlaneS, solvePlaneExt, sampleAt as sampleAtPublic } from './engine.js';
 import { DimLayer } from './dims.js';
 import { units, fmt, fmtNum, isInch, sleep, download } from './util.js';
@@ -415,6 +416,13 @@ export async function detectEdges() {
   }
   hooks.busy('Splitting edges at vertices…'); await sleep(0);
   const split = splitAtForeignNodes(ex, Math.max(0.05, S.diag * 1e-4));
+  // lines where bodies run into each other (no modelled edge there): extra weld lines, like Between 2 faces
+  hooks.busy('Finding where bodies intersect…'); await sleep(0);
+  try {
+    const segsOf = (list) => { const a = []; for (const c of list) for (let i = 0; i < c.segN; i++) { const j = (i + 1) % c.n; a.push(c.pts[3 * i], c.pts[3 * i + 1], c.pts[3 * i + 2], c.pts[3 * j], c.pts[3 * j + 1], c.pts[3 * j + 2]); } return new Float32Array(a); };
+    const ix = intersectionChains(S.parts.map((p) => ({ positions: p.positions, index: p.indexArr })), split.map(segsOf), { diag: S.diag });
+    ix.forEach((list, pi) => split[pi].push(...list));
+  } catch (err) { console.warn('intersection lines skipped', err); }
   let total = 0;
   split.forEach((chains, pi) => {
     const part = S.parts[pi];
@@ -491,7 +499,10 @@ export function pickEdge(cx, cy, opts = {}) {
   if (cands.length > 1) {
     // among edges that are (almost) equally close to the cursor, prefer the one nearest the camera
     const lim = cands[0].d + 2.5;
-    const near = cands.filter((c) => c.d <= lim).sort((a, b) => a.depth - b.depth);
+    // two lines on the same spot (the inside corner and the outside V of a closed sheet-metal corner): take the one whose
+    // open side faces the camera
+    const facing = (c) => (c.ch.air ? (c.ch.air[0] * (camera.position.x - c.ax) + c.ch.air[1] * (camera.position.y - c.ay) + c.ch.air[2] * (camera.position.z - c.az) > 0 ? -1 : 1) : 0);
+    const near = cands.filter((c) => c.d <= lim).sort((a, b) => (Math.abs(a.depth - b.depth) < 1e-6 * Math.max(1, Math.abs(a.depth)) ? facing(a) - facing(b) : a.depth - b.depth));
     cands.splice(0, near.length, ...near);
   }
   const camPos = camera.position;
