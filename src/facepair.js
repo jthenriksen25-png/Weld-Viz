@@ -248,6 +248,20 @@ function circleOf(segs) { // least-squares circle from segment midpoints and nor
   const r = num / den;
   return { r, c: mad(mm, -r, nm) };
 }
+// a round face split into several faces by the CAD (a bar's surface as two half-cylinders, common in STEP): extra faces of
+// the same part that lie on the picked face's cylinder. Returns the extra triangle lists to add (empty when not round).
+export function sameCylinderFaces(tris, others) {
+  const D = triData(tris);
+  if (D.tris.length < 3 || !isCurved(D)) return [];
+  const ax = axisOf(D);
+  const k = circleOf(D.tris.map((t) => { const c = [(t.a[0] + t.b[0] + t.c[0]) / 3, (t.a[1] + t.b[1] + t.c[1]) / 3, (t.a[2] + t.b[2] + t.c[2]) / 3]; return { a: c, b: c, n: t.n }; }));
+  if (!k || !(Math.abs(k.r) > 1e-3)) return [];
+  const r = Math.abs(k.r), tol = Math.max(0.06 * r, 0.2);
+  const off = (v) => { const d = sub(v, k.c); return len(mad(d, -dot(d, ax), ax)); };
+  return others.filter((o) => { if (o.length < 27) return false; const E = triData(o); if (!isCurved(E)) return false;
+    for (let i = 0; i < o.length; i += 3) if (Math.abs(off([o[i], o[i + 1], o[i + 2]]) - r) > tol) return false;
+    return Math.abs(dot(axisOf(E), ax)) > 0.98; });
+}
 function flareSeam(A, B, partA, gapTol, opts) {
   const cA = isCurved(A), cB = isCurved(B);
   const ax = axisOf(cA ? A : B);
@@ -348,6 +362,17 @@ export function flareNormals(ch, uA, uB, flip, ctx) {
   // leg to lie on, so the bead is a fillet between the tab's edge face (up to its thickness) and the wire
   const E = F.edge, ef = E && E.e ? Math.max(0, E.e[side] ?? Infinity) : Infinity;
   const curvedA = isFinite(F.rA), uF = curvedA ? uB : uA, uC = curvedA ? uA : uB;
+  if (E && E.cx != null) {
+    // bar not lying tangent on the flat face (tab edge standing on a wire, wire tucked into a corner): the bar's toe is the point
+    // of the real circle at leg depth from the flat face's plane (x along g, h away from the flat face toward the bar), on the
+    // bead side; the flat face's toe one leg up it
+    const r = curvedA ? F.rA : F.rB, cx = flip ? -E.cx : E.cx, hc = curvedA ? -E.cy : E.cy;
+    if (Math.abs(cx) > 0.1 * r || Math.abs(hc - r) > 0.1 * r) {
+      const h = Math.min(uC, hc + r), x = cx + Math.sqrt(Math.max(0, r * r - (h - hc) * (h - hc)));
+      const bar = [x, h], flat = [Math.max(uF, x + 0.3 * uF), 0];
+      if (curvedA) { TA = bar; TB = flat; } else { TA = flat; TB = bar; }
+    }
+  }
   let edgeWall = false;
   if (E && ef < 0.5 * uF) {
     let t = uF;

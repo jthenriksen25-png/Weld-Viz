@@ -291,6 +291,17 @@ welded". After orienting, the members had different `mate` letters, so `compose`
 -(mate normal); a member with the other letter is now flipped to the first member's convention by negating both slots. SJ35896:
 1:34+1:33+1:52 -> one 88.1 mm bead round the corner; S + tab line (6 edges) 125.3 mm.
 
+## V2.3.3 – JT's wireform test part (test/akk76297 Test.STEP): both wires weld to their tabs
+Wire = round bar whose surface the STEP splits into two half-cylinder faces. (1) Between 2 faces with one half picked: the other side of the
+bar looked like a bend arc ending in a flat (`pA` 0.43 rad), so on that side the bar's toe ran straight out ~12 mm (the "fan" in JT's photo)
+and clicks on the other half missed ("do not touch"). `onFacePick` (core.js) now adds every face of the same part on the picked face's cylinder
+(`sameCylinderFaces`, facepair.js). (2) Tab edge standing on the bar (tab KK138427, 4 mm, on the 10 mm wire; faces = wire + tab side face):
+the contact is the tab's bottom edge, not a tangent line, so the bar's toe was computed for a tangent bar and the bead floated above the wire.
+`flareNormals`: when the bar is not tangent to the flat face (`edge.cx/cy` off), the bar's toe is the real circle point at leg depth from
+the flat face (max the bar's far side), the flat toe one leg up the face. Results on the part: wire 2 under the bent tab, both sides,
+35 mm; wire 1 to the lug tab, both sides, 16 mm, bead down to the wire's side. Tests: wire-tab.mjs (split bar, T on bar), flare harness
+cases pass. Not yet verified by JT.
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -355,4 +366,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.3.2. Older versions are not kept; use git history.
+**Current version:** V2.3.3. Older versions are not kept; use git history.
