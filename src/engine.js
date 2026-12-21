@@ -1822,6 +1822,22 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
   return { geometry, stats, dims, errors };
 }
 
+// a closed loop of points resampled to m points evenly spaced along it
+function resampleLoop(pts, m) {
+  const n = pts.length, cum = [0];
+  for (let i = 1; i <= n; i++) cum.push(cum[i - 1] + pts[i % n].distanceTo(pts[i - 1]));
+  const L = cum[n], out = [];
+  if (L < 1e-9) return pts.map((q) => q.clone());
+  let j = 0;
+  for (let k = 0; k < m; k++) {
+    const s = (L * k) / m;
+    while (j < n - 1 && cum[j + 1] < s) j++;
+    const u = (s - cum[j]) / ((cum[j + 1] - cum[j]) || 1);
+    out.push(pts[j].clone().lerp(pts[(j + 1) % n], u));
+  }
+  return out;
+}
+
 // a hole loop that is open across a short gap (relief hole at a closed sheet-metal corner: the corner seam breaks its edge)
 // is closed with a straight segment, so it can be filled like any hole
 export function closeSmallGap(ch) {
@@ -1901,15 +1917,37 @@ function buildPlug(chain, p, weld, ctx, mb, dims, errors, stats, dimOff, closedS
   }
   const recess = depth * (1 - Math.min(100, p.fill) / 100);
   const base = c.clone().addScaledVector(axis, -recess);
-  const rel = pts.map((q) => q.clone().sub(c));
+  // fill surface: the loop resampled evenly (a hole edge comes in uneven pieces, plus a long straight piece where a gap was
+  // closed), then a smooth dome - toes on the loop, a low crown in the middle (parabolic profile, no point at the top), and
+  // the dips of a loop that is not flat (hole over a bend / corner seam) eased out toward the middle
+  const rel = resampleLoop(pts, Math.min(160, Math.max(48, Math.round(chain.length / 0.6)))).map((q) => q.sub(c));
   if (p.crown > 0 && recess < 1e-6) {
-    const K = 8, rings = [];
-    for (let k = 0; k <= K; k++) {
-      const th = (Math.PI / 2) * (k / K);
-      rings.push(rel.map((r) => c.clone().addScaledVector(r, Math.cos(th)).addScaledVector(axis, p.crown * Math.sin(th))));
+    const M = rel.length, W = Math.max(2, Math.round(M / 10)), smooth = rel.map((_, i) => {
+      const a = new V();
+      for (let k = -W; k <= W; k++) a.add(rel[(i + k + M) % M]);
+      return a.divideScalar(2 * W + 1);
+    });
+    // in-plane: rings shrinking toward the centre; height across the hole: a smooth (harmonic) surface spanning the loop's
+    // own heights, so a loop bent over a bend gives a bent fill, not a cone to the centre; then the crown on top
+    const K = 14, hOf = (t) => p.crown * (1 - t * t), ax = (v) => v.dot(axis);
+    const flat = [], hgt = [];
+    for (let k = 0; k < K; k++) {
+      const t = 1 - k / K, w = Math.min(1, 3 * (1 - t));
+      flat.push(rel.map((r, i) => { const q = r.clone().lerp(smooth[i], w); return q.addScaledVector(axis, -ax(q)).multiplyScalar(t); }));
+      hgt.push(rel.map((r) => ax(r) * t));
     }
+    let hc = rel.reduce((a, r) => a + ax(r), 0) / M;
+    for (let it = 0; it < 300; it++) {
+      for (let k = 1; k < K; k++) {
+        const out = hgt[k - 1], inn = k + 1 < K ? hgt[k + 1] : null, row = hgt[k];
+        for (let i = 0; i < M; i++) row[i] = 0.25 * (out[i] + (inn ? inn[i] : hc) + row[(i + 1) % M] + row[(i + M - 1) % M]);
+      }
+      hc = hgt[K - 1].reduce((a, v) => a + v, 0) / M;
+    }
+    const rings = flat.map((row, k) => row.map((q, i) => c.clone().add(q).addScaledVector(axis, (k ? hgt[k][i] : ax(rel[i])) + hOf(1 - k / K))));
     for (const r of rings) r.push(r[0].clone());
     mb.strip(rings);
+    mb.fan(c.clone().addScaledVector(axis, hc + hOf(0)), rings[K - 1].slice().reverse()); // same winding as the strip
   } else {
     const ring = rel.map((r) => base.clone().add(r));
     ring.push(ring[0].clone());
