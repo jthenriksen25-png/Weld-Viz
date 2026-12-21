@@ -260,6 +260,8 @@ export function getReversed(ch) {
     for (let c = 0; c < 3; c++) { nL[3 * i + c] = ch.nR[3 * k + c]; nR[3 * i + c] = ch.nL[3 * k + c]; }
   }
   const r = { pts, n, closed, segN, nL, nR, key: ch.key, part: ch.part, _rev: ch };
+  // weld-line chains keep their kind; the mate face swaps sides with the direction
+  if (ch.virtual && !ch.flare) { r.virtual = true; r.nm = ch.nm; r.lap = ch.lap; r.air = ch.air; if (ch.mate) r.mate = ch.mate === 'L' ? 'R' : 'L'; }
   if (ch.segPart) { r.segPart = new Int32Array(segN); for (let i = 0; i < segN; i++) r.segPart[i] = ch.segPart[segN - 1 - i]; }
   finalizeChain(r);
   ch._rev = r;
@@ -585,6 +587,8 @@ function compose(seq, closed) {
   });
   const key = seq.map((c) => c.key).sort().join('+');
   const r = { pts, n, closed, segN, nL, nR, segPart, key, part: seq[0].part, members: seq.map((c) => c.key) };
+  // a run of weld-line chains (overlap lines, same mate side after orienting) stays a weld line
+  if (seq.every((c) => c.virtual && !c.flare && c.mate && c.mate === seq[0].mate)) { r.virtual = true; r.nm = seq.every((c) => c.nm); r.lap = seq.some((c) => c.lap); r.mate = seq[0].mate; r.air = seq[0].air; }
   return finalizeChain(r);
 }
 

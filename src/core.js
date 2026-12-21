@@ -402,6 +402,63 @@ export function chainSig(ch) {
   return `${ch.length.toFixed(2)}|${ch.pts[0].toFixed(1)},${ch.pts[1].toFixed(1)},${ch.pts[2].toFixed(1)}`;
 }
 
+// An edge of a body that overlaps itself (doubled tab, hem lying in a wall: one solid): one of the edge's faces is buried
+// against another wall of the same body (that wall continues flush with it), so the edge is really the corner between
+// the other face and that wall. Nothing welds to it as a plain edge (the mate is the same part), so it becomes a weld line
+// like Between 2 faces: the open face carries one leg, the buried face's plane is the mate.
+function markLapEdges(chains, part) {
+  const mesh = part.mesh;
+  if (!mesh) return;
+  const rc = new THREE.Raycaster(), saved = mesh.material.side;
+  const dirs = [new THREE.Vector3(0.5773, 0.3011, 0.7587).normalize(), new THREE.Vector3(-0.31, 0.83, -0.46).normalize(), new THREE.Vector3(0.72, -0.55, -0.42).normalize()];
+  // winding number, not parity: where the body overlaps itself two coincident faces (one leaving, one entering) are hit at
+  // the same distance, and a point in the overlap is inside twice
+  const inside = (p) => {
+    let v = 0;
+    for (const d of dirs) {
+      rc.set(p, d); rc.near = 0; rc.far = Infinity;
+      let w = 0; const last = { '1': -1, '-1': -1 };
+      for (const h of rc.intersectObject(mesh, false)) { if (!h.face) continue; const sg = h.face.normal.dot(d) > 0 ? 1 : -1; if (Math.abs(h.distance - last[sg]) > 1e-5) { w += sg; last[sg] = h.distance; } }
+      if (w > 0) v++;
+    }
+    return v >= 2;
+  };
+  const P = new THREE.Vector3(), Q = new THREE.Vector3(), t = new THREE.Vector3(), nA = new THREE.Vector3(), nB = new THREE.Vector3(), d = new THREE.Vector3(), q = new THREE.Vector3();
+  mesh.material.side = THREE.DoubleSide;
+  try {
+    for (const ch of chains) {
+      if (ch.virtual || ch.closed || ch.length < 0.5) continue;
+      const k = Math.min(ch.segN, 7), vote = { L: 0, R: 0 };
+      let ok = 0;
+      for (let j = 0; j < k; j++) {
+        const i = Math.floor(((j + 0.5) / k) * ch.segN), i1 = (i + 1) % ch.n;
+        P.set(ch.pts[3 * i], ch.pts[3 * i + 1], ch.pts[3 * i + 2]); Q.set(ch.pts[3 * i1], ch.pts[3 * i1 + 1], ch.pts[3 * i1 + 2]);
+        t.subVectors(Q, P); if (t.lengthSq() < 1e-12) continue; t.normalize(); P.add(Q).multiplyScalar(0.5);
+        const nl = nA.set(ch.nL[3 * i], ch.nL[3 * i + 1], ch.nL[3 * i + 2]), nr = nB.set(ch.nR[3 * i], ch.nR[3 * i + 1], ch.nR[3 * i + 2]);
+        if (Math.abs(nl.dot(nr)) > 0.95) continue; // tangent / folded-flat edge: not a corner
+        ok++;
+        const bur = {};
+        for (const [m, n, o] of [['L', nl, nr], ['R', nr, nl]]) {
+          // a point on face m, a little in from the edge (away from the other face), and a hair outside it
+          d.copy(o).addScaledVector(t, -o.dot(t)).addScaledVector(n, -o.dot(n)).negate();
+          if (d.lengthSq() < 1e-6) { bur[m] = false; continue; }
+          d.normalize();
+          q.copy(P).addScaledVector(d, 0.4);
+          bur[m] = inside(q.clone().addScaledVector(n, 0.05)) && inside(q.clone().addScaledVector(n, -0.05));
+        }
+        if (bur.L && !bur.R) vote.L++; else if (bur.R && !bur.L) vote.R++;
+      }
+      if (!ok) continue;
+      const m = vote.L >= 0.7 * ok ? 'L' : vote.R >= 0.7 * ok ? 'R' : null;
+      if (!m) continue;
+      // the bead sits in the corner between the open face and the wall; the buried face's slot already holds -(wall normal)
+      const o = m === 'L' ? ch.nR : ch.nL, b = m === 'L' ? ch.nL : ch.nR;
+      ch.virtual = true; ch.lap = true; ch.nm = true; ch.mate = m;
+      ch.air = [o[0] - b[0], o[1] - b[1], o[2] - b[2]];
+    }
+  } finally { mesh.material.side = saved; }
+}
+
 export async function detectEdges() {
   S.chainsByKey.clear();
   for (const [k, c] of S.virtual) S.chainsByKey.set(k, c);
@@ -423,6 +480,7 @@ export async function detectEdges() {
     const ix = intersectionChains(S.parts.map((p) => ({ positions: p.positions, index: p.indexArr })), split.map(segsOf), { diag: S.diag });
     ix.forEach((list, pi) => split[pi].push(...list));
   } catch (err) { console.warn('intersection lines skipped', err); }
+  try { split.forEach((chains, pi) => markLapEdges(chains, S.parts[pi])); } catch (err) { console.warn('overlap edges skipped', err); }
   let total = 0;
   split.forEach((chains, pi) => {
     const part = S.parts[pi];
