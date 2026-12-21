@@ -227,6 +227,13 @@ fillet up the tab's edge face (height = tab thickness by `ctx.castRay`, max leg)
 contact on the bead side. Flip = flare-bevel under the tab, unchanged. Test: `node test/wire-tab.mjs` (in npm test). Flare harness cases
 03b/10b/10d/10e/10f/15f/29c still pass. Not yet verified on JT's real part.
 
+## V2.2.2 – plug weld in a hole that runs over a bend radius (origami / press-brake corner)
+JT's real part: hole at a folded corner, part on the flat and part on the bend radius. A plug click only took the piece of the loop on the
+flat (`loopOf` required every piece to share the first piece's face normal), so the loop never closed. `loopOf` (core.js) now follows the
+carrier face by its normal at each joint (flat -> bend radius is tangent there) and prefers the piece that also continues the hole wall.
+`buildPlug`: when the ray from the loop centre finds no metal (centre over open air on a bent loop), depth = median plate thickness
+measured just outside the loop. Plug harness cases 31a-e/09e pass. Not yet verified on JT's real part.
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -285,4 +292,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.2.1. Older versions are not kept; use git history.
+**Current version:** V2.2.2. Older versions are not kept; use git history.

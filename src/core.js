@@ -837,25 +837,34 @@ export function tangentRun(keys) {
   }
   return out;
 }
-// the closed loop (hole / slot edge) a clicked edge belongs to
+// the closed loop (hole / slot edge) a clicked edge belongs to. The face the loop lies on (carrier) is followed from piece to
+// piece by its normal AT the joint, so a hole that runs from a flat over a bend radius (sheet-metal corner) is still found;
+// among the pieces at a joint, the one that also continues the hole wall (other face) and the edge direction wins
 export function loopOf(key) {
   const start = S.chainsByKey.get(key);
   if (!start || start.closed) return [key];
-  const e0 = chainEnds(start);
-  for (const carrier of [e0[0].nl, e0[0].nr]) {
+  const e0 = chainEnds(start), tol = Math.max(1e-3, S.diag * 1e-6) * 20;
+  for (const side of [0, 1]) {
     const got = [key], used = new Set([key]);
-    let cur = start, at = e0[1], ok = false;
+    let at = e0[1], ok = false, carrier = side ? at.nr : at.nl, wall = side ? at.nl : at.nr;
     for (let it = 0; it < 64; it++) {
-      if (at.p.distanceTo(e0[0].p) < Math.max(1e-3, S.diag * 1e-6) * 20 && got.length > 1) { ok = true; break; }
-      const cands = chainsAt(at.p, cur.part, used).filter((c) => [c.e.nl, c.e.nr].some((n) => n.dot(carrier) > 0.999));
+      if (at.p.distanceTo(e0[0].p) < tol && got.length > 1) { ok = true; break; }
+      const cands = [];
+      for (const c of chainsAt(at.p, start.part, used)) {
+        const k = c.e.nl.dot(carrier) > 0.98 ? 0 : c.e.nr.dot(carrier) > 0.98 ? 1 : -1;
+        if (k < 0) continue;
+        const other = k ? c.e.nl : c.e.nr;
+        cands.push({ c, k, score: c.e.out.clone().negate().dot(at.out) + (other.dot(wall) > 0.9 ? 2 : 0) });
+      }
       if (!cands.length) {
-        if (at.p.distanceTo(e0[0].p) < Math.max(1e-3, S.diag * 1e-6) * 20) ok = true;
+        if (at.p.distanceTo(e0[0].p) < tol) ok = true;
         break;
       }
-      cands.sort((a, b) => b.e.out.clone().negate().dot(at.out) - a.e.out.clone().negate().dot(at.out));
-      const c = cands[0];
+      cands.sort((a, b) => b.score - a.score);
+      const { c, k } = cands[0];
       got.push(c.ch.key); used.add(c.ch.key);
-      cur = c.ch; at = chainEnds(c.ch)[1 - c.end];
+      at = chainEnds(c.ch)[1 - c.end];
+      carrier = k ? at.nr : at.nl; wall = k ? at.nl : at.nr;
     }
     if (ok) return got;
   }
