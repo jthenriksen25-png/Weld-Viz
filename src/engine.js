@@ -1862,6 +1862,23 @@ function buildPlug(chain, p, weld, ctx, mb, dims, errors, stats, dimOff, closedS
       const e = 0.01;
       const d = ctx.castRay(c.clone().addScaledVector(axis, e), axis.clone().multiplyScalar(-1), 500);
       if (d !== null && d - e > 0.05) depth = d - e;
+      else {
+        // centre over open air (loop not flat, e.g. a hole running over a bend radius): use the plate thickness
+        // measured just outside the loop at a few points (median)
+        const th = [];
+        for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 12))) {
+          const r = pts[i].clone().sub(c); r.addScaledVector(axis, -r.dot(axis)).normalize();
+          const q = pts[i].clone().addScaledVector(r, 0.3).addScaledVector(axis, 0.05);
+          if (ctx.isInside && ctx.isInside(q)) continue;
+          const t = ctx.castRay(q, axis.clone().negate(), 200);
+          if (t !== null && t < 5) {
+            const t2 = ctx.castRay(q.clone().addScaledVector(axis, -(t + 0.02)), axis.clone().negate(), 200);
+            if (t2 !== null && t2 > 0.05) th.push(t2 + 0.02);
+          }
+        }
+        th.sort((a, b) => a - b);
+        if (th.length) depth = th[th.length >> 1];
+      }
     }
     weld.autoDepth[chain.key] = depth;
   }
