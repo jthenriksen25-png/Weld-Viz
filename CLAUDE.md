@@ -218,6 +218,15 @@ micro-joint nubs, 20 mm slot + closed box, nut tacks + flush flange edge + flush
 - **Tacks on a flush butt / outside corner** are built as small caps instead of the "looks like a butt joint" error.
 - Old cases 07d/07e select the brace's INNER loop (inside the closed brace); the new note correctly says "inside a closed part".
 
+## V2.2.1 – wire under the edge of a tab (Between 2 faces)
+JT's real part: 10 mm wireform tucked under a 4 mm sheet-metal tab, "Between 2 faces" = wire + tab bottom face. The contact was at
+the tab's edge, so on the open side the flat leg lay on the tab's plane out in the air and the bead never reached the wire.
+`flareSeam` now also accepts a contact at the flat face's edge (nearest point of the face to the bar, wire centre forward of the edge),
+stores `flare.edge` (how far the flat runs past the contact on each side + bar centre), and `flareNormals` (now gets `ctx`) builds a
+fillet up the tab's edge face (height = tab thickness by `ctx.castRay`, max leg) to the wire when the flat ends within half a leg of the
+contact on the bead side. Flip = flare-bevel under the tab, unchanged. Test: `node test/wire-tab.mjs` (in npm test). Flare harness cases
+03b/10b/10d/10e/10f/15f/29c still pass. Not yet verified on JT's real part.
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -276,4 +285,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.2.0. Older versions are not kept; use git history.
+**Current version:** V2.2.1. Older versions are not kept; use git history.
