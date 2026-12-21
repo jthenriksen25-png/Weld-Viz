@@ -257,6 +257,11 @@ part), keeps loops that close (gap <= min(6 mm, 25%)), and takes the one through
 hole). All 23 hole pieces on both SJ35896 corners now give a plug. Inner-surface pieces still plug the inner loop (corner A inner: depth
 falls back to 6 mm).
 
+## V2.2.6 – nicer plug fill
+JT: "make it look a little nicer". `buildPlug` fill: loop resampled evenly (`resampleLoop`), 14 rings, in-plane positions eased toward a
+smoothed loop, height across the hole = harmonic (Laplace) surface spanning the loop's own heights (a loop bent over a bend gives a bent
+fill, not a cone to the centre), plus a parabolic crown, closed by a small centre fan (no star point). Plug harness cases pass.
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -315,4 +320,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.2.5. Older versions are not kept; use git history.
+**Current version:** V2.2.6. Older versions are not kept; use git history.
