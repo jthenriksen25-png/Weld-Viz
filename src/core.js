@@ -868,7 +868,45 @@ export function loopOf(key) {
     }
     if (ok) return got;
   }
-  return [key];
+  return loopByPath(start) || [key];
+}
+// fallback: the shortest way round from the clicked piece's end back to its start over edges of the same part, allowing one
+// short jump where the loop is open (relief hole at a closed corner: the corner seam breaks its edge). Jumps cost 3x their length.
+function loopByPath(start) {
+  const tol = Math.max(1e-3, S.diag * 1e-6) * 20, JUMP = Math.min(5, 0.3 * start.length + 3);
+  const list = [...S.chainsByKey.values()].filter((c) => c.part === start.part && !c.closed && !c.virtual && c.length < 20 * Math.max(start.length, 5));
+  const nodes = [], nodeOf = (p) => { let i = nodes.findIndex((q) => q.distanceTo(p) < tol); if (i < 0) { nodes.push(p.clone()); i = nodes.length - 1; } return i; };
+  const adj = new Map(), add = (a, b, w, key) => { (adj.get(a) || adj.set(a, []).get(a)).push({ b, w, key }); };
+  let s0 = -1, s1 = -1;
+  for (const c of list) {
+    const e = chainEnds(c), a = nodeOf(e[0].p), b = nodeOf(e[1].p);
+    if (c === start) { s0 = a; s1 = b; continue; }
+    add(a, b, c.length, c.key); add(b, a, c.length, c.key);
+  }
+  if (s0 < 0 || s0 === s1) return null;
+  for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
+    const d = nodes[i].distanceTo(nodes[j]);
+    if (d <= tol || d >= JUMP || i === s0 || i === s1 || j === s0 || j === s1) continue;
+    // never across the metal (e.g. from the top to the bottom edge of the same hole wall)
+    if (tester && tester.isInside(nodes[i].clone().add(nodes[j]).multiplyScalar(0.5))) continue;
+    add(i, j, 3 * d, null); add(j, i, 3 * d, null);
+  }
+  const dist = new Map([[s1, 0]]), prev = new Map(), done = new Set();
+  for (;;) {
+    let u = -1, du = Infinity;
+    for (const [k, v] of dist) if (!done.has(k) && v < du) { du = v; u = k; }
+    if (u < 0 || u === s0 || du > 6 * start.length + 200) break;
+    done.add(u);
+    for (const { b, w, key } of adj.get(u) || []) {
+      if (prev.get(u) && prev.get(u).key === null && key === null) continue; // no two jumps in a row
+      const nd = du + w;
+      if (nd < (dist.get(b) ?? Infinity)) { dist.set(b, nd); prev.set(b, { u, key }); }
+    }
+  }
+  if (!prev.has(s0)) return null;
+  const keys = [start.key]; let jumps = 0;
+  for (let v = s0; v !== s1; v = prev.get(v).u) { const k = prev.get(v).key; if (k === null) jumps++; else keys.push(k); }
+  return jumps <= 1 && keys.length > 1 ? keys : null;
 }
 export function toggleKeys(keys) {
   const w = S.editing.weld;

@@ -1417,7 +1417,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
     }
     const legA = fl ? fl.legA : legA0, legB = fl ? fl.legB : legB0, flip = !!weld.flip && !fl;
     if (fl) stats.legMax = Math.max(stats.legMax || 0, fl.legA, fl.legB);
-    if (type === 'plug') { buildPlug(chain, p, weld, ctx, mb, dims, errors, stats, dimOff, closedSolid); continue; }
+    if (type === 'plug') { buildPlug(closeSmallGap(chain), p, weld, ctx, mb, dims, errors, stats, dimOff, closedSolid); continue; }
 
     // tacks on a flush butt / outside-corner seam are normal shop practice: build them as small caps, not as an error
     const jk0 = type === 'tack' && !chain0.flare && !chain.virtual && !chain.butt ? jointKind(chain, ctx, maxD) : null;
@@ -1820,6 +1820,19 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
   }
   const geometry = mb.pos.length ? mb.geometry() : null;
   return { geometry, stats, dims, errors };
+}
+
+// a hole loop that is open across a short gap (relief hole at a closed sheet-metal corner: the corner seam breaks its edge)
+// is closed with a straight segment, so it can be filled like any hole
+export function closeSmallGap(ch) {
+  if (ch.closed || ch.n < 3) return ch;
+  const n = ch.n, P = ch.pts;
+  const gap = Math.hypot(P[0] - P[3 * n - 3], P[1] - P[3 * n - 2], P[2] - P[3 * n - 1]);
+  if (gap > Math.min(6, 0.25 * ch.length)) return ch;
+  const segN = n, nL = new Float32Array(3 * segN), nR = new Float32Array(3 * segN);
+  nL.set(ch.nL); nR.set(ch.nR);
+  for (let k = 0; k < 3; k++) { nL[3 * (segN - 1) + k] = ch.nL[3 * (ch.segN - 1) + k]; nR[3 * (segN - 1) + k] = ch.nR[3 * (ch.segN - 1) + k]; }
+  return finalizeChain({ ...ch, closed: true, segN, nL, nR, _rev: null, gapClosed: gap });
 }
 
 function buildPlug(chain, p, weld, ctx, mb, dims, errors, stats, dimOff, closedSolid) {
