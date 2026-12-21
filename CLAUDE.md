@@ -242,7 +242,13 @@ wrong side, buried in the wall: the side was taken from the nearest OTHER part (
 chains, (3) for virtual chains both legs are trimmed to the metal they lie on (B leg checked against any part, incl. the same body) and no leg
 wraps over an edge, so the bead fills the V edge to edge with a crown. Checked on SJ35896 corners (section at z=125: toes on both outer
 edges). Between-2-faces harness cases (03b/c, 10b/d/e/f, 13e, 15f, 29c, 30a) pass.
-Still open: relief-hole plug at those corners (hole wraps three bends and its outer loop is open across the V; `loopOf` finds no loop).
+
+## V2.2.4 – plug the relief hole at a closed sheet-metal corner (SJ35896)
+The relief hole wraps three bends and its edge is broken where the corner V seam meets it, so `loopOf` found no loop. Fallback
+`loopByPath` (core.js): shortest way round over edges of the same part from the clicked piece's end back to its start, allowing ONE jump
+under ~4 mm (cost 3x; never from/to the clicked piece's own ends, never through metal - checked at the midpoint, so it does not jump across
+the plate thickness). `closeSmallGap` (engine.js) closes a plug loop that is open by <= min(6 mm, 25% of its length) with a straight segment.
+SJ35896: outer loop of both corner holes fills (corner A loop dips into the top of the V, slight crease there). Plug harness cases pass.
 
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
@@ -302,4 +308,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.2.3. Older versions are not kept; use git history.
+**Current version:** V2.2.4. Older versions are not kept; use git history.
