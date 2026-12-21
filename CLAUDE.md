@@ -316,6 +316,12 @@ Each cycle (~10 new parts in a new `testdata/<cycle-name>/` folder, cases added 
    message, and log the missing feature.
 5. **Update section C** (coverage per ID, plus a row in the cycle history) in the same PR as the parts.
 6. Never use or replicate customer files; every part is an original generic design.
+7. **Poorly modeled CAD first** (JT, 2026-12-21): most real failures are ordinary welds (fillet, tack, stitch, plug on T / lap /
+   corner joints of sheet-metal and laser parts) on badly modeled CAD, not rare weld types. At least **2/3 of each cycle's parts** carry
+   one or more CAD-modeling defects (catalog A6 F-43+, plus F-03, F-14, F-26, F-34, F-35, F-41 and similar), welded with everyday
+   welds; at least 2 of the 3 invented items are CAD-modeling defects. Unusual weld techniques (section B) stay in the mix on the
+   remaining parts. Combine defects on one part the way a sloppy model does (e.g. self-overlapping tab + sliver face + closed corner).
+   SJ35896 (JT's upload) shows the kind; generic parts must reproduce the defect, not the part.
 
 ## Standing rule (JT, confirmed on V2.0.11)
 When a flat face is picked as weld start/end, the weld continues straight, tangent to the selected edge, to that face, and stops at

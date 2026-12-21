@@ -5,6 +5,9 @@ app has not seen yet. This file is the menu: (A) flaws that show up in real cust
 up on real shop drawings, (C) a coverage log of what the existing test parts already exercise. Rules for using it are in
 CLAUDE.md ("Stress cycles").
 
+**Priority (JT, 2026-12-21):** most parts in each cycle should be *poorly modeled CAD* (section A6 and other A items) welded with
+ordinary welds; rare weld types (section B) stay in the mix on the rest. See CLAUDE.md rule 7.
+
 Never use customer files. Every part is an original, generic design that reproduces the *kind* of problem, not anyone's part.
 
 IDs are stable (`F-xx` flaw, `W-xx` weld feature). Add new items at the end of a section; never renumber.
@@ -75,6 +78,24 @@ IDs are stable (`F-xx` flaw, `W-xx` weld feature). Add new items at the end of a
 | F-40 | Unformed flat at the seam of a rolled shell (flat spot / peaking) | 3-roll bender can't bend the plate ends without pre-bending | Shell with a 60 mm flat chord (3 mm inside the circle) through a slip-on ring |
 | F-41 | Split line / imprint on the weld face | Paint-mask or "split face" feature splits the face, so the weld edge arrives as 2+ B-rep edges | Two boxes fused without clean: side face split at mid length |
 | F-42 | Laser micro-joint nubs on the weld edge | Tabs that hold the part in the sheet leave 0.3-0.5 mm nubs; the part sits on them | Plate 0.4 mm off its mate, resting on two 2 mm wide nubs |
+
+
+### A6. Poorly modeled CAD (ordinary welds, broken geometry) – PRIORITY
+Most real failures (JT, 2026-12-21, SJ35896) are ordinary fillets, tacks and plugs on parts that were modeled badly, not rare
+weld types. These are the defects to build into most stress-cycle parts. Model them the way a sloppy SolidWorks/Fusion sheet-metal
+or multibody model exports them to STEP.
+| ID | Flaw | Why | Model it as |
+|---|---|---|---|
+| F-43 | Sheet body overlapping itself, no edge at the overlap | Doubled/folded-back tab or flange modeled as one body that runs back into its own wall; STEP keeps the overlap, no edge where they meet | Sheet tab hemmed back 180 deg so it lies against (or 0.1 mm into) its own wall, single solid; weld along the line where the tab top meets the wall |
+| F-44 | Face lying flush inside the same body | Tab or doubler face coincident with another wall of the same body (merge left unfused) | Tab back face exactly coplanar with the wall face, same solid; S-shaped/curved tab edge as the weld edge |
+| F-45 | One-body closed "origami" press-brake corner with a V seam | Box corner closed by bending in CAD; walls touch only at the inside corner, the outside leaves a V, all one body | Formed tray, 2 corners closed, walls touching at the inside edge, 2-4 mm V seam floor-to-relief hole; weld the V |
+| F-46 | Relief hole wrapping a bend, edge broken by the corner seam | Corner relief circle placed over the bend zone; seam cuts its edge into many pieces, no closed B-rep loop | Round relief hole centred on a closed corner, wrapping 2-3 bends; plug it, click different pieces |
+| F-47 | Narrow sliver faces along the weld edge | Sketch offset / thickness mismatch / rebuilt feature leaves a 0.05-0.5 mm strip face; weld edge is split into slivers | 0.2 mm wide strip face running along (part of) a fillet edge, plus a 0.1 mm step where two cuts nearly meet |
+| F-48 | Wire or rod tucked under a sheet tab edge | Wireform placed under a tab; contact is at the tab's edge, not inside a face | 8-12 mm wire under a 3-4 mm tab, wire centre 1-3 mm forward of the tab edge; Between 2 faces = wire + tab bottom |
+| F-49 | Mating parts intersect with no edge where they meet | Parts placed overlapping by eye or mated to the wrong face; weld line exists only as a body/body intersection | Gusset pushed 0.5-2 mm into a formed bracket on a bend radius; weld along the intersection curve |
+| F-50 | Weldment fused into one solid | "Merge result" / combine bodies on export: the weld edges are concave edges of a single body | Bracket + gusset + base as one solid; weld the internal concave edges |
+| F-51 | Unsewn / leaky STEP: faces not stitched, duplicate edges, 0.01-0.05 mm gaps between faces | Translator tolerance issues, surface bodies "knitted" badly | Part exported with one face shifted 0.02 mm and edges duplicated (two coincident edges along the weld edge) |
+| F-52 | Mesh-converted body (STL/scan -> STEP) | Customer sends a converted mesh: every triangle a face, no real edges, arcs as facets | Plate and gusset as triangulated faces only; weld the T between them |
 
 ---
 
@@ -201,6 +222,16 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | F-40 | c2-24 (3 mm seam flat) | x |
 | F-41 | c3-32c/d (split line at mid length) | x |
 | F-42 | c3-32e/f (0.4 mm nubs) | x |
+| F-43 | JT's SJ35896 1.2 doubled tab (real part, not a harness part) | p (no generic part yet) |
+| F-44 | JT's SJ35896 1.2 S-shaped tab edge (V2.3.1) | p (no generic part yet) |
+| F-45 | JT's SJ35896 1.4 corners (V2.2.3) | p (no generic part yet) |
+| F-46 | JT's SJ35896 1.4 relief holes (V2.2.4-2.2.5) | p (no generic part yet) |
+| F-47 | - | uncovered |
+| F-48 | test/wire-tab.mjs synthetic (V2.2.1) | p (not in the harness) |
+| F-49 | c2-20 (sunk gusset, flat faces only) | p |
+| F-50 | - | uncovered |
+| F-51 | - | uncovered |
+| F-52 | - | uncovered |
 
 ### Weld features
 | ID | Covered by | Status |
