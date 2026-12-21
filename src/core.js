@@ -868,13 +868,33 @@ export function loopOf(key) {
     }
     if (ok) return got;
   }
-  return loopByPath(start) || [key];
+  return loopInCluster(start) || [key];
+}
+// hole whose edge is broken up (relief hole at a closed sheet-metal corner: pieces on three bends, the corner seam and both
+// sides of the sheet): try the shortest loop from every piece near the clicked one, keep the loops that close (allowing a small
+// gap) and take the one through the clicked piece, else the longest (the outer loop of the hole)
+function loopInCluster(start) {
+  const R = Math.max(12, 2 * start.length);
+  const e0 = chainEnds(start), near = (c) => chainEnds(c).some((e) => e.p.distanceTo(e0[0].p) < R || e.p.distanceTo(e0[1].p) < R);
+  const cands = [...S.chainsByKey.values()].filter((c) => c.part === start.part && !c.closed && !c.virtual && c.length < R && near(c));
+  let best = null;
+  for (const c of [start, ...cands.filter((c) => c !== start)]) {
+    const keys = loopByPath(c, cands);
+    if (!keys) continue;
+    const m = mergeChains(keys.map((k) => S.chainsByKey.get(k)));
+    if (m.length !== 1) continue;
+    const ch = m[0], P = ch.pts, n = ch.n;
+    const gap = ch.closed ? 0 : Math.hypot(P[0] - P[3 * n - 3], P[1] - P[3 * n - 2], P[2] - P[3 * n - 1]);
+    if (gap > Math.min(6, 0.25 * ch.length)) continue;
+    const score = (keys.includes(start.key) ? 1e6 : 0) + ch.length;
+    if (!best || score > best.score) best = { keys, score };
+  }
+  return best ? best.keys : null;
 }
 // fallback: the shortest way round from the clicked piece's end back to its start over edges of the same part, allowing one
 // short jump where the loop is open (relief hole at a closed corner: the corner seam breaks its edge). Jumps cost 3x their length.
-function loopByPath(start) {
-  const tol = Math.max(1e-3, S.diag * 1e-6) * 20, JUMP = Math.min(5, 0.3 * start.length + 3);
-  const list = [...S.chainsByKey.values()].filter((c) => c.part === start.part && !c.closed && !c.virtual && c.length < 20 * Math.max(start.length, 5));
+function loopByPath(start, list) {
+  const tol = Math.max(1e-3, S.diag * 1e-6) * 20, JUMP = 4;
   const nodes = [], nodeOf = (p) => { let i = nodes.findIndex((q) => q.distanceTo(p) < tol); if (i < 0) { nodes.push(p.clone()); i = nodes.length - 1; } return i; };
   const adj = new Map(), add = (a, b, w, key) => { (adj.get(a) || adj.set(a, []).get(a)).push({ b, w, key }); };
   let s0 = -1, s1 = -1;

@@ -250,6 +250,13 @@ under ~4 mm (cost 3x; never from/to the clicked piece's own ends, never through 
 the plate thickness). `closeSmallGap` (engine.js) closes a plug loop that is open by <= min(6 mm, 25% of its length) with a straight segment.
 SJ35896: outer loop of both corner holes fills (corner A loop dips into the top of the V, slight crease there). Plug harness cases pass.
 
+## V2.2.5 – any piece of the SJ35896 relief hole selects the whole hole
+JT (V2.2.4): "still struggles with this plug". Clicking several pieces of the hole (seam-top pieces, pieces on the V faces) gave a partial
+loop or "needs a closed loop". `loopInCluster` (core.js) now runs `loopByPath` from every piece within ~12 mm of the clicked one (same
+part), keeps loops that close (gap <= min(6 mm, 25%)), and takes the one through the clicked piece, else the longest (= outer loop of the
+hole). All 23 hole pieces on both SJ35896 corners now give a plug. Inner-surface pieces still plug the inner loop (corner A inner: depth
+falls back to 6 mm).
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -308,4 +315,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.2.4. Older versions are not kept; use git history.
+**Current version:** V2.2.5. Older versions are not kept; use git history.
