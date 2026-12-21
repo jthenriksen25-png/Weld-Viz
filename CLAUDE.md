@@ -201,6 +201,23 @@ shell, faceted DXF arc, wrong-OD / skewed copes, bowed lap, dross gap, interfere
 - Spaced tacks never touch/overlap (`computeIntervals`): fewer tacks, or one weld over a short edge (was a non-manifold bead).
 - Over-welded thin stock note (`memberThickness`, `stats.thin`, editor info line): leg > 1.5x the thinner member. Info only, not an error.
 
+## V2.2.0 – stress cycle 3 (10 new parts, harness 187/188)
+Parts `testdata/oem/cycle-2026-12-21/` (25-34: nested channels with mismatched radii, square/V groove on backing bar, saw cut out of
+square, crossing stiffener + close gussets, feather edge + hem, overlapping corner walls, plug/slot/oval/doubler, 4 m bar + split line +
+micro-joint nubs, 20 mm slot + closed box, nut tacks + flush flange edge + flush tube cap). Cases `test/oem-weld/cases-c3.mjs` (new checks
+`exp.mid` = groove cap centre, `exp.access` = torch-access note). 32/50 before fixes, 50/50 after. Issue log "Stress cycle 3".
+- **Weld stops at a part crossing the joint** (`blockedRanges`): where another part fills the corner the bead would sit in (square-corner
+  stiffener with no snipe, wall overlapping at a corner), the weld is split at that part's faces. Info: "stops at N part(s) crossing".
+- **Groove cap centred on the root opening / V-prep** (`acrossGap`): the cap goes on the face that looks across the opening (not the bevel)
+  and is centred on the opening (was centred on the clicked bevel edge, lying on the bevel). Info: "cap centred on the X opening".
+- **Torch access note** (`torchAccess`, new): "tight torch access" when no straight 12 mm nozzle path reaches the root for most of the joint
+  (20 x 100 mm slot), "inside a closed part" when no direction leads out (closed box). Info only.
+- **Plug picked on the hidden side**: the loop where the plate lies on its mate now fills from the mate up to the open face (was built
+  into the mate).
+- **Split line on a weld edge**: a face split by a split line/imprint (same plane both sides) no longer splits the edge; one click takes it.
+- **Tacks on a flush butt / outside corner** are built as small caps instead of the "looks like a butt joint" error.
+- Old cases 07d/07e select the brace's INNER loop (inside the closed brace); the new note correctly says "inside a closed part".
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -259,4 +276,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.1.2. Older versions are not kept; use git history.
+**Current version:** V2.2.0. Older versions are not kept; use git history.

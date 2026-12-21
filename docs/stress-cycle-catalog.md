@@ -73,6 +73,8 @@ IDs are stable (`F-xx` flaw, `W-xx` weld feature). Add new items at the end of a
 | F-38 | Bump-formed radius (big radius made with many small brake hits) | Shop has no plate roll; CAD shows a smooth arc, part is a polygon | R300 shell as 12 flats of 10 deg; true-arc rib against it (0-1.2 mm gap at the flat middles) |
 | F-39 | Edge break / deburr chamfer on the weld edge | Deburring spec breaks every edge 0.5-1 mm; the visible edge is not the root | 1x45 chamfer on every edge of a stiffener; weld picked on the visible edge 1 mm up |
 | F-40 | Unformed flat at the seam of a rolled shell (flat spot / peaking) | 3-roll bender can't bend the plate ends without pre-bending | Shell with a 60 mm flat chord (3 mm inside the circle) through a slip-on ring |
+| F-41 | Split line / imprint on the weld face | Paint-mask or "split face" feature splits the face, so the weld edge arrives as 2+ B-rep edges | Two boxes fused without clean: side face split at mid length |
+| F-42 | Laser micro-joint nubs on the weld edge | Tabs that hold the part in the sheet leave 0.3-0.5 mm nubs; the part sits on them | Plate 0.4 mm off its mate, resting on two 2 mm wide nubs |
 
 ---
 
@@ -144,6 +146,7 @@ AISC detailing guides (weld access holes, copes), shop practice.
 | W-45 | Weld across a bolted/threaded insert (nut weld, PEM-type nut tack) | small 3-4 tacks around a nut |
 | W-46 | Hard-facing / build-up overlay (surfacing weld) | **not supported** |
 | W-47 | Fillet weld size on drawing in fractional inches with metric part | units |
+| W-48 | Tube end cap plate, flush, outside corner weld all around | cap cut to the tube's corner radius; groove cap or tacks on the flush corner, a fillet has no corner |
 
 ---
 
@@ -152,7 +155,7 @@ AISC detailing guides (weld access holes, copes), shop practice.
 Which test parts already exercise each item. `x` = covered and in the harness (`test/oem-weld/cases.mjs`), `p` = partial.
 **Update this table at the end of every stress cycle** (add the new part numbers, add new IDs you invented).
 
-Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/oem/cycle-2026-12-19/` (cycle 2). Demo = built-in demo model. FT = `testdata/Failure Test.STEP` replica.
+Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/oem/cycle-2026-12-19/` (cycle 2). c3-25..34 = `testdata/oem/cycle-2026-12-21/` (cycle 3). Demo = built-in demo model. FT = `testdata/Failure Test.STEP` replica.
 
 ### Flaws
 | ID | Covered by | Status |
@@ -166,34 +169,38 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | F-07 | 09 (0.5 mm tab clearance), c2-22 (0 and 2 mm) | x |
 | F-08 | 06 (1.5 mm radial gap at 30 deg) | x |
 | F-09 | 01 raised gusset (3 mm), c2-21 (8 mm: clear error) | x |
-| F-10 | - | uncovered |
+| F-10 | c3-25 (R9.42 in R4.55: 2 mm crescent) | x |
 | F-11 | c2-15 (R0 angle) | x |
 | F-12 | c2-15 (91.5 deg leg) | x |
 | F-13 | - | uncovered |
-| F-14 | - | uncovered |
+| F-14 | c3-30 (walls overlap 1T at the corner) | x |
 | F-15 | 13 | x (still failing, 13d/13e) |
-| F-16 | - | uncovered |
+| F-16 | c3-31 (oval 14 x 16.5 within 2T of the bend, plug) | x |
 | F-17 | - | uncovered |
-| F-18 | - | uncovered |
+| F-18 | c3-29 (open hem as the weld joint, flare) | x |
 | F-19 | FT, bend-* replicas (flat face across a bend) | p |
 | F-20 | c2-16 (2 deg kerf, 1in plate) | x |
 | F-21 | c2-16 (R1.5 pierce nick) | x |
 | F-22 | c2-17 (10-segment arc wall) | x |
-| F-23 | - | uncovered |
+| F-23 | c3-27 (HSS and pipe cut at 88.5 deg) | x |
 | F-24 | c2-18 (coped for 4in, on 5in) | x |
 | F-25 | c2-18 (cope 5 deg off) | x |
 | F-26 | - | uncovered |
-| F-27, F-28 | - | uncovered |
+| F-27, F-28 | c3-33 (20 x 100 slot; closed box): torch-access note | x |
 | F-29 | c2-21 (10 mm on 14ga: info-line warning) | x |
-| F-30 .. F-32 | - | uncovered |
+| F-30 | c3-28a/b (square-corner stiffener, gussets across the joint) | x |
+| F-31 | c3-28c (gussets 10 mm apart) | x |
+| F-32 | c3-29a/b (0.5 mm feather edge) | x |
 | F-33 | c2-21 (3/16in plate, 4.7625 legs) | x |
 | F-34 | c2-20 (duplicate gusset) | x |
 | F-35 | - | uncovered |
 | F-36 | c2-14 (0.3 deg off grid) | x |
-| F-37 | - | uncovered |
+| F-37 | c3-32a/b (4 m bar, 50 mm clip) | x |
 | F-38 | c2-17 (bump-formed shell) | x |
 | F-39 | c2-23 (1x45 edge breaks) | x |
 | F-40 | c2-24 (3 mm seam flat) | x |
+| F-41 | c3-32c/d (split line at mid length) | x |
+| F-42 | c3-32e/f (0.4 mm nubs) | x |
 
 ### Weld features
 | ID | Covered by | Status |
@@ -211,18 +218,21 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | W-11 | 01m, 08g | x |
 | W-12 | c2-19d (2 mm on 14ga lap), c2-24d (3 mm) | x |
 | W-13 | 01, 08 (gap bridged, size not increased) | p |
-| W-14 | - | uncovered |
-| W-15 .. W-20 | - | uncovered (no groove prep modeled anywhere) |
+| W-14 | c3-26a/e (1/4in, 2 mm opening) | x |
+| W-15 | c3-26b/c (single-V 60 deg, cap only, no V fill shown) | p |
+| W-16, W-17 | - | uncovered |
+| W-18 | c3-26d (backing bar fillets) | x |
+| W-19, W-20 | - | uncovered |
 | W-21 | 03b/c, 10b/d/f | x |
 | W-22 | 10e | x |
 | W-23 | - | uncovered |
 | W-24 | 07a/c | x (cap ends still open) |
 | W-25 | 13d/e | p (failing) |
-| W-26 | demo lap plate | p (not in OEM set) |
-| W-27 | demo slot | p |
+| W-26 | demo lap plate, c3-31a/b/e (incl. underside pick) | x |
+| W-27 | demo slot, c3-31c | x |
 | W-28 | 09e | x (fills through the tab) |
 | W-29, W-30 | - | uncovered (not supported) |
-| W-31 | - | uncovered |
+| W-31 | c3-34c/d (flush 14ga flanges) | x |
 | W-32 | - | uncovered |
 | W-33 | 01e, 02c2, 04e, 05d, 08f, 12e | x |
 | W-34 | - | uncovered |
@@ -233,15 +243,17 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | W-39 | - | uncovered |
 | W-40 | 04, 05, 11, 12 | x |
 | W-41 | c2-19e, c2-23d/e (stop 25 short) | x |
-| W-42 | demo pad plate | p |
+| W-42 | demo pad plate, c3-31d/e | x |
 | W-43 | 01i, c2-23c (three sides, two clips) | x |
 | W-44 | demo lap plate, c2-19a/d (bowed lap, 14ga lap) | x |
-| W-45 | - | uncovered |
+| W-45 | c3-34a/b (hex nut tacks, all around) | x |
 | W-46 | - | uncovered |
 | W-47 | demo full.py audit, c2-21d/e (3/16, 1 @ 3 in) | x (units UI not driven by the harness) |
+| W-48 | c3-34e/f/g (flush cap: groove, fillet refused, tacks) | x |
 
 ### Cycle history
 | Cycle | Date | Parts | Catalog items targeted | Invented (new IDs added) |
 |---|---|---|---|---|
 | 1 | 2026-12-18 | testdata/oem 01-13 | (before the catalog) gaps, saddles, flare, tab-slot, open corners | - |
 | 2 | 2026-12-19 | testdata/oem/cycle-2026-12-19 14-24 (11 parts, 56 cases) | F-03/04/05/06/07/09/11/12/20/21/22/24/25/29/33/34/36, W-07/08/12/41/43/44/47 (17 of 24 uncovered, rest partial) | F-38 bump-formed radius, F-39 edge break on the weld edge, F-40 rolled-seam flat spot |
+| 3 | 2026-12-21 | testdata/oem/cycle-2026-12-21 25-34 (10 parts, 50 cases) | F-10/14/16/18/23/27/28/30/31/32/37, W-14/15/18/31/45 (16 uncovered), W-26/27/42/25 partial | F-41 split line on the weld face, F-42 laser micro-joint nubs, W-48 flush tube end cap corner weld |
