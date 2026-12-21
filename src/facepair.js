@@ -143,6 +143,9 @@ export function faceFaceChain(trisA, trisB, partA, opts = {}) {
     for (let k = 0; k < 3; k++) { nL[3 * i + k] = sv[k]; nR[3 * i + k] = rv[k]; }
   }
   const ch = { pts: flat, n, closed: false, segN, nL, nR, part: partA, virtual: true };
+  // the bead side is fixed by the two picked faces (face B's plane is the mate): never guessed from whatever part is
+  // nearest, which picks the wrong side when both faces are on one body (closed sheet-metal corner) and another part is close
+  ch.mate = dot(nL.subarray(0, 3), nA) > 0.999 ? 'R' : 'L';
   finalizeChain(ch);
   return { chain: ch };
 }

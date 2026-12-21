@@ -234,6 +234,16 @@ carrier face by its normal at each joint (flat -> bend radius is tangent there) 
 `buildPlug`: when the ray from the loop centre finds no metal (centre over open air on a bent loop), depth = median plate thickness
 measured just outside the loop. Plug harness cases 31a-e/09e pass. Not yet verified on JT's real part.
 
+## V2.2.3 – Between 2 faces on one body (closed sheet-metal corner seam)
+JT's `test/SJ35896.STEP` (his upload; part 1.4 = formed box with two "origami" corners): the walls touch only at the inside corner, leaving
+a 3 mm V seam (two wall end faces, one body) from the floor up to the relief hole. Between 2 faces on the two V faces built the bead on the
+wrong side, buried in the wall: the side was taken from the nearest OTHER part (an inner bracket ~4 mm away). Now (1) `faceFaceChain` sets
+`ch.mate` from the picked faces (face B's plane is the mate), (2) the ring builder skips the nearest-part side override and `nB` for virtual
+chains, (3) for virtual chains both legs are trimmed to the metal they lie on (B leg checked against any part, incl. the same body) and no leg
+wraps over an edge, so the bead fills the V edge to edge with a crown. Checked on SJ35896 corners (section at z=125: toes on both outer
+edges). Between-2-faces harness cases (03b/c, 10b/d/e/f, 13e, 15f, 29c, 30a) pass.
+Still open: relief-hole plug at those corners (hole wraps three bends and its outer loop is open across the V; `loopOf` finds no loop).
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -292,4 +302,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.2.2. Older versions are not kept; use git history.
+**Current version:** V2.2.3. Older versions are not kept; use git history.
