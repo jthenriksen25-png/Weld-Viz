@@ -1412,7 +1412,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
     let chain = chain0, fl = null;
     if (chain0.flare && type !== 'plug') {
       chain = { ...chain0, nL: new Float32Array(chain0.nL), nR: new Float32Array(chain0.nR), _rev: null };
-      fl = flareNormals(chain, legA0, legB0, !!weld.flip);
+      fl = flareNormals(chain, legA0, legB0, !!weld.flip, ctx);
       finalizeChain(chain);
     }
     const legA = fl ? fl.legA : legA0, legB = fl ? fl.legB : legB0, flip = !!weld.flip && !fl;

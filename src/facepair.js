@@ -1,4 +1,5 @@
 // Weld path between two faces: the line where face A meets face B.
+import { Vector3 } from 'three';
 import { finalizeChain } from './engine.js';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -267,10 +268,19 @@ function flareSeam(A, B, partA, gapTol, opts) {
     if (kA && kB) { const d = sub(kB.c, kA.c); nC = norm(mad(d, -dot(d, ax), ax)); gap = len(mad(d, -dot(d, ax), ax)) - kA.r - kB.r; C = mad(kA.c, kA.r + gap / 2, nC); }
     else if (kA) { const P = pl(B, sb); nC = P.n.map((v) => -v); const h = dot(sub(kA.c, P.p), P.n); gap = h - kA.r; C = mad(kA.c, -(kA.r + gap / 2), P.n); }
     else { const P = pl(A, sa); nC = P.n; const h = dot(sub(kB.c, P.p), P.n); gap = h - kB.r; C = mad(kB.c, -(kB.r + gap / 2), P.n); }
-    if (gap > gapTol || gap < -0.25 * Math.min(kA ? kA.r : Infinity, kB ? kB.r : Infinity)) continue;
     // the contact must lie on both faces (a partial cylinder, e.g. a bend, may face away from the other part)
     const onFace = (segs) => segs.some((q) => segSeg(q.a, q.b, C, C).d < Math.max(1, 2 * Math.abs(gap)) + 0.5);
-    if (!onFace(sa) || !onFace(sb)) continue;
+    const gapOk = () => gap <= gapTol && gap >= -0.25 * Math.min(kA ? kA.r : Infinity, kB ? kB.r : Infinity);
+    if (!gapOk() || !onFace(sa) || !onFace(sb)) {
+      // round bar against a flat face that ends before the tangent line (wire tucked under the edge of a tab): the
+      // contact is the face's edge, the nearest point of the flat face to the bar
+      if (!!kA === !!kB) continue;
+      const k = kA || kB, fs = kA ? sb : sa;
+      let best = null; for (const q of fs) { const s = segSeg(q.a, q.b, k.c, k.c); if (!best || s.d < best.d) best = s; }
+      if (!best) continue;
+      C = best.c1; gap = best.d - k.r;
+      if (!gapOk() || !onFace(kA ? sa : sb)) continue;
+    }
     sl.push({ t, C, nC, rA: kA ? kA.r : Infinity, rB: kB ? kB.r : Infinity, gap: Math.max(0, gap), kA, kB, sa, sb });
   }
   if (sl.length < 2) return { error: 'These faces do not touch (gap > ' + gapTol.toFixed(1) + ' mm).' };
@@ -295,7 +305,19 @@ function flareSeam(A, B, partA, gapTol, opts) {
     return [pl, mi]; };
   const pA = [Math.PI, Math.PI], pB = [Math.PI, Math.PI];
   for (const q of sl) { const ea = ext(q.kA, q.sa, nC), eb = ext(q.kB, q.sb, nC.map((v) => -v)); for (const i of [0, 1]) { pA[i] = Math.min(pA[i], ea[i]); pB[i] = Math.min(pB[i], eb[i]); } }
-  const flare = { nC, g: gS, rA, rB, pA, pB, gap: Math.max(...sl.map((s) => s.gap)) };
+  // round bar against a flat face: how far the flat face runs past the contact on each side (+g, -g) and where the bar's
+  // centre is (along g and nC). A flat face that ends at the contact (tab edge) gets the weld up its edge face instead.
+  let edge = null;
+  if (cA !== cB) {
+    const ep = [], em = [], cx = [], cy = [], med = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
+    for (const q of sl) {
+      const k = q.kA || q.kB, fs = q.kA ? q.sb : q.sa; let p = -Infinity, m = -Infinity;
+      for (const s of fs) for (const v of [s.a, s.b]) { const d = dot(sub(v, q.C), gS); p = Math.max(p, d); m = Math.max(m, -d); }
+      const d = sub(k.c, q.C); ep.push(p); em.push(m); cx.push(dot(d, gS)); cy.push(dot(d, nC));
+    }
+    edge = { e: [med(ep), med(em)], cx: med(cx), cy: med(cy) };
+  }
+  const flare = { nC, g: gS, rA, rB, pA, pB, gap: Math.max(...sl.map((s) => s.gap)), edge };
   const n = ordered.length, segN = n - 1;
   const flat = new Float32Array(3 * n); ordered.forEach((p, i) => { flat[3 * i] = p[0]; flat[3 * i + 1] = p[1]; flat[3 * i + 2] = p[2]; });
   const ch = { pts: flat, n, closed: false, segN, nL: new Float32Array(3 * segN), nR: new Float32Array(3 * segN), part: partA, virtual: true, flare };
@@ -305,7 +327,7 @@ function flareSeam(A, B, partA, gapTol, opts) {
 }
 // set the chain's two face normals for a flare bead of size uA x uB (each toe at that distance from the other member's
 // tangent plane): a curved face is replaced by its chord plane to the toe. Returns the leg lengths along both faces.
-export function flareNormals(ch, uA, uB, flip) {
+export function flareNormals(ch, uA, uB, flip, ctx) {
   const F = ch.flare, nC = F.nC, g = flip ? F.g.map((v) => -v) : F.g, side = flip ? 1 : 0;
   // toe of a round face in (along g, height from the tangent plane) coordinates: on the circle, or past the end of the
   // arc (bend radius) straight along the flat that follows it
@@ -319,6 +341,26 @@ export function flareNormals(ch, uA, uB, flip) {
   let TA = toe(F.rA, uA, F.pA ? F.pA[side] : Math.PI), TB = toe(F.rB, uB, F.pB ? F.pB[side] : Math.PI);
   if (!TA) TA = [(TB ? TB[0] : uA) + 0.3 * uA, 0];
   if (!TB) TB = [(TA ? TA[0] : uB) + 0.3 * uB, 0];
+  // flat face ends at the contact on the bead side (round wire under the edge of a tab): there is no flat face for the
+  // leg to lie on, so the bead is a fillet between the tab's edge face (up to its thickness) and the wire
+  const E = F.edge, ef = E && E.e ? Math.max(0, E.e[side] ?? Infinity) : Infinity;
+  const curvedA = isFinite(F.rA), uF = curvedA ? uB : uA, uC = curvedA ? uA : uB;
+  let edgeWall = false;
+  if (E && ef < 0.5 * uF) {
+    let t = uF;
+    if (ctx && ctx.castRay) { // tab thickness: from just inside the tab's edge straight through it
+      const m = (ch.n - 1) >> 1, s = curvedA ? 1 : -1;
+      const C0 = [0, 1, 2].map((k) => (ch.pts[3 * m + k] + ch.pts[3 * m + 3 + k]) / 2);
+      const o = mad(mad(C0, ef - 0.3, g), 0.05 * s, nC), d = nC.map((v) => s * v);
+      const h = ctx.castRay(new Vector3(...o), new Vector3(...d), 4 * uF + 50);
+      if (h != null && h > 0.05) t = h + 0.05;
+    }
+    const r = curvedA ? F.rA : F.rB, cx = flip ? -E.cx : E.cx, cyM = curvedA ? -E.cy : E.cy;
+    const x = Math.min(ef + uC, cx + r), hC = cyM - Math.sqrt(Math.max(0, r * r - (x - cx) * (x - cx)));
+    const wall = [ef, Math.min(uF, t)], bar = [x, hC];
+    if (curvedA) { TA = bar; TB = wall; } else { TA = wall; TB = bar; }
+    edgeWall = true;
+  }
   // chord plane normals (2D: x along g, y along nC; A lies below, B above): A's points toward B, B's toward A
   const lA = Math.hypot(TA[0], TA[1]) || 1, lB = Math.hypot(TB[0], TB[1]) || 1;
   const nA2 = [TA[1] / lA, TA[0] / lA], nB2 = [TB[1] / lB, -TB[0] / lB];
@@ -332,5 +374,5 @@ export function flareNormals(ch, uA, uB, flip) {
     for (let k = 0; k < 3; k++) { ch.nL[3 * i + k] = sv[k]; ch.nR[3 * i + k] = rv[k]; }
     ch.mate = leftA ? 'R' : 'L';
   }
-  return { legA, legB };
+  return { legA, legB, edgeWall };
 }
