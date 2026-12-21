@@ -598,7 +598,7 @@ function filletRing(P, f, nB, a, b, conv, ripAmp, phase, chk) {
     };
     const aFull = a;
     a = fit(dS, a, chk.sOK);
-    const aExit = fit.lo; b = fit(dB, b, nB ? chk.bOK : null);
+    const aExit = fit.lo; b = fit(dB, b, chk.bOK);
     // the bead toe runs out of face: carry the remaining leg length over the convex edge onto the neighbouring face
     if (chk.wrap && a < aFull - 1e-6) {
       const X = P.clone().addScaledVector(dS, aExit);
@@ -1666,7 +1666,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
         if (hi - lo < 1e-6) continue;
         let f = segFrame(ch, i, mating);
         let nB = null;
-        if (!grooveLike && ctx.nearestNormal && !fl) {
+        if (!grooveLike && ctx.nearestNormal && !fl && !chain.virtual) {
           const mid = f.p0.clone().addScaledVector(f.t, (lo + hi) / 2 - ch.cum[i]);
           const bis = f.nM.clone().add(f.nS);
           const q = mid.addScaledVector(bis.lengthSq() > 1e-6 ? bis.normalize() : f.nS, 0.2);
@@ -1687,7 +1687,11 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
         }
         const useTrim = p.trim && ctx.sDist && !grooveLike && !fl; // flare legs run along chords inside the round part: no surface check
         const pi_ = partOf(ch, i), tol = Math.max(0.02, (ctx.diag || 100) * 1e-5);
-        const chk = useTrim ? { wrap: ctx.sNormal ? (q) => ctx.sNormal(q, pi_) : null, sOK: (q) => ctx.sDist(q, pi_) <= tol, bOK: nB ? (q) => ctx.bDist(q, pi_) <= tol : null } : null;
+        // Between 2 faces (virtual line): the second face may be on the same body (closed sheet-metal corner), so its leg
+        // is checked against any part, and neither leg wraps over an edge: the bead fills the corner between the two faces
+        const chk = !useTrim ? null : chain.virtual
+          ? { wrap: null, sOK: (q) => ctx.sDist(q, pi_) <= tol, bOK: (q) => Math.min(ctx.sDist(q, pi_), ctx.bDist(q, pi_)) <= tol }
+          : { wrap: ctx.sNormal ? (q) => ctx.sNormal(q, pi_) : null, sOK: (q) => ctx.sDist(q, pi_) <= tol, bOK: nB ? (q) => ctx.bDist(q, pi_) <= tol : null };
         const ringAt = (s) => {
           const P = f.p0.clone().addScaledVector(f.t, s - ch.cum[i]);
           const phase = ((s - a) / ripPeriod) * Math.PI * 2;
