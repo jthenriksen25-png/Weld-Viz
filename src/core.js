@@ -11,7 +11,7 @@ import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 import { extractEdges, splitAtForeignNodes, buildWeld, makeTester, defaultParams, TYPE_DEFAULTS } from './engine.js';
 import { S, THEMES, hooks, clone, weldColor } from './state.js';
-import { faceFaceChain } from './facepair.js';
+import { faceFaceChain, sameCylinderFaces } from './facepair.js';
 import { intersectionChains } from './intersect.js';
 import { finalizeChain, mergeChains, getReversed, projectToPath, solvePlaneS, solvePlaneExt, sampleAt as sampleAtPublic } from './engine.js';
 import { DimLayer } from './dims.js';
@@ -795,7 +795,15 @@ function onFacePick(e) {
   const w = S.editing.weld, fp = S.facePick;
   const hf = hitFace(e);
   if (!hf) return;
-  const { pi, part, tris } = hf;
+  const { pi, part } = hf; let { tris } = hf;
+  // a round bar's surface split into halves by the CAD: take the whole cylinder
+  if (part.faceIds) {
+    const fid = part.faceIds, f0 = fid[hf.bt], idx = part.indexArr, pos = part.positions, nT = idx ? idx.length / 3 : pos.length / 9, by = new Map();
+    for (let t = 0; t < nT; t++) { const f = fid[t]; if (f < 0 || f === f0) continue; let a = by.get(f); if (!a) by.set(f, a = []);
+      for (let k = 0; k < 3; k++) { const i = idx ? idx[3 * t + k] : 3 * t + k; a.push(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]); } }
+    const extra = sameCylinderFaces(tris, [...by.values()]);
+    if (extra.length) tris = tris.concat(...extra.map((a) => Array.from(a)));
+  }
   if (fp.step === 1) { fp.step = 2; fp.a = { part: pi, tris, point: hf.point.toArray() }; showFaceHi(tris); hooks.hint(); return; }
   const r = faceFaceChain(fp.a.tris, tris, fp.a.part, { diag: S.diag, clickA: fp.a.point, clickB: hf.point.toArray() });
   if (r.error) { notify(r.error, 'bad'); cancelFacePick(); hooks.renderEditor(); hooks.hint(); return; }
