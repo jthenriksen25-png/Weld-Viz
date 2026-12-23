@@ -137,8 +137,23 @@ export function intersectionChains(parts, edgeSegs, opts = {}) {
     for (let k = 1; k < line.length; k++) if (len(sub(line[k].p, pts[pts.length - 1].p)) > q) pts.push(line[k]); else if (line[k].nA) pts[pts.length - 1].nA = pts[pts.length - 1].nA || line[k].nA;
     let L = 0; for (let k = 1; k < pts.length; k++) L += len(sub(pts[k].p, pts[k - 1].p));
     if (pts.length < 2 || L < minLen) continue;
-    const closed = pts.length > 3 && len(sub(pts[0].p, pts[pts.length - 1].p)) < q * 2;
-    if (closed) pts.pop();
+    const closed0 = pts.length > 3 && len(sub(pts[0].p, pts[pts.length - 1].p)) < q * 2;
+    if (closed0) pts.pop();
+    // split where a face of either body changes sharply (round the end of a gusset pushed into a part: each side is its own
+    // line, as with modelled edges); smooth changes (along a bend radius) stay in one line
+    { let ref = null; for (const p of pts) { if (p.nA) ref = p; else if (ref) { p.nA = ref.nA; p.nB = ref.nB; } } if (!pts[0].nA) { const f = pts.find((p) => p.nA) || s0; pts[0].nA = f.nA; pts[0].nB = f.nB; } }
+    const sharp = (u, v) => dot(u.nA, v.nA) < 0.77 || dot(u.nB, v.nB) < 0.77;
+    const m0 = pts.length, cut = [];
+    for (let k = 1; k < m0 - (closed0 ? 0 : 1); k++) if (sharp(pts[k], pts[(k + 1) % m0])) cut.push(k);
+    if (closed0 && sharp(pts[0], pts[1 % m0])) cut.unshift(0);
+    const pieces = [];
+    if (!cut.length) pieces.push({ pts, closed: closed0 });
+    else if (closed0) { for (let c = 0; c < cut.length; c++) { const a0 = cut[c], a1 = c + 1 < cut.length ? cut[c + 1] : cut[0] + m0, pp = []; for (let k = a0; k <= a1; k++) pp.push({ ...pts[k % m0] }); pieces.push({ pts: pp, closed: false }); } }
+    else { let a0 = 0; for (const c of [...cut, m0 - 1]) { pieces.push({ pts: pts.slice(a0, c + 1).map((x) => ({ ...x })), closed: false }); a0 = c; } }
+    for (const pc of pieces) {
+    const pts = pc.pts, closed = pc.closed;
+    let Lp = 0; for (let k = 1; k < pts.length; k++) Lp += len(sub(pts[k].p, pts[k - 1].p));
+    if (pts.length < 2 || Lp < minLen) continue;
     const n = pts.length, segN = closed ? n : n - 1;
     const flat = new Float32Array(3 * n), nL = new Float32Array(3 * segN), nR = new Float32Array(3 * segN);
     pts.forEach((p, k) => flat.set(p.p, 3 * k));
@@ -155,6 +170,7 @@ export function intersectionChains(parts, edgeSegs, opts = {}) {
     const ch = { pts: flat, n, closed, segN, nL, nR, part: s0.pa, mateFace: s0.pb, virtual: true, ix: true, mate };
     finalizeChain(ch);
     out[s0.pa].push(ch);
+    }
   }
   return out;
 }

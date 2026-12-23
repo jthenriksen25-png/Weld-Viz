@@ -195,10 +195,33 @@ async function readStep(buf) {
       faceIds, scale: 1,
     };
   });
-  const conv = (n) => ({ name: n.name, parts: n.meshes || [], children: (n.children || []).map(conv) });
+  // a leaky / unsewn body (faces not stitched by the translator) arrives as one unnamed mesh per face under its product:
+  // merge those back into one part named after the product, so it is not shown as N loose faces
+  const merged = [], remap = new Map();
+  const walk = (n) => {
+    const ms = n.meshes || [];
+    if (ms.length > 1 && n.name && ms.every((i) => !res.meshes[i].name && (res.meshes[i].brep_faces || []).length <= 1)) {
+      const g = ms.map((i) => defs[i]); let nv = 0, nf = 0;
+      const pos = new Float32Array(g.reduce((a, d) => a + d.positions.length, 0)), nor = g.every((d) => d.normals) ? new Float32Array(pos.length) : null;
+      const idx = new Uint32Array(g.reduce((a, d) => a + d.index.length, 0)), fid = new Int32Array(idx.length / 3);
+      let pi = 0, ii = 0, ti = 0;
+      for (const d of g) {
+        pos.set(d.positions, pi); if (nor) nor.set(d.normals, pi);
+        for (let k = 0; k < d.index.length; k++) idx[ii + k] = d.index[k] + nv;
+        let mx = -1; for (let k = 0; k < d.faceIds.length; k++) { fid[ti + k] = d.faceIds[k] < 0 ? -1 : d.faceIds[k] + nf; mx = Math.max(mx, d.faceIds[k]); }
+        nv += d.positions.length / 3; nf += mx + 1; pi += d.positions.length; ii += d.index.length; ti += d.faceIds.length;
+      }
+      merged.push({ ...g[0], name: n.name, positions: pos, normals: nor, index: idx, faceIds: fid });
+      ms.forEach((i) => remap.set(i, merged.length - 1));
+    } else ms.forEach((i) => { if (!remap.has(i)) { merged.push(defs[i]); remap.set(i, merged.length - 1); } });
+    (n.children || []).forEach(walk);
+  };
+  walk(res.root);
+  defs.forEach((d, i) => { if (!remap.has(i)) { merged.push(d); remap.set(i, merged.length - 1); } });
+  const conv = (n) => ({ name: n.name, parts: [...new Set((n.meshes || []).map((i) => remap.get(i)))], children: (n.children || []).map(conv) });
   let tree = conv(res.root);
   while (!tree.parts.length && tree.children.length === 1) tree = tree.children[0];
-  return { defs, tree };
+  return { defs: merged, tree };
 }
 
 function geoToDef(geo, name, color, scale = 1) {
@@ -451,12 +474,64 @@ function markLapEdges(chains, part) {
       if (!ok) continue;
       const m = vote.L >= 0.7 * ok ? 'L' : vote.R >= 0.7 * ok ? 'R' : null;
       if (!m) continue;
+      // the overlap already gives a weld line here (where the buried face crosses the wall, a hair away): don't add a second
+      // (the buried edge itself is inside the wall: drop it, so a click there takes the weld line)
+      if (chains.some((o) => o !== ch && o.nm && !o.lap && alongside(ch, o, 0.3))) { ch.drop = true; continue; }
       // the bead sits in the corner between the open face and the wall; the buried face's slot already holds -(wall normal)
       const o = m === 'L' ? ch.nR : ch.nL, b = m === 'L' ? ch.nL : ch.nR;
       ch.virtual = true; ch.lap = true; ch.nm = true; ch.mate = m;
       ch.air = [o[0] - b[0], o[1] - b[1], o[2] - b[2]];
     }
   } finally { mesh.material.side = saved; }
+}
+
+// every sample point of chain a lies within tol of chain b (b at least about as long): the same line twice
+function alongside(a, b, tol) {
+  if (b.length < 0.8 * a.length) return false;
+  const P = new THREE.Vector3(), A = new THREE.Vector3(), B = new THREE.Vector3(), AB = new THREE.Vector3();
+  for (let j = 0; j <= 4; j++) {
+    const i = Math.min(a.n - 1, Math.round((j / 4) * (a.n - 1)));
+    P.set(a.pts[3 * i], a.pts[3 * i + 1], a.pts[3 * i + 2]);
+    let d = Infinity;
+    for (let k = 0; k < b.segN; k++) {
+      const k1 = (k + 1) % b.n; A.set(b.pts[3 * k], b.pts[3 * k + 1], b.pts[3 * k + 2]); B.set(b.pts[3 * k1], b.pts[3 * k1 + 1], b.pts[3 * k1 + 2]);
+      AB.subVectors(B, A); const l2 = AB.lengthSq() || 1; const u = Math.max(0, Math.min(1, P.clone().sub(A).dot(AB) / l2));
+      d = Math.min(d, A.addScaledVector(AB, u).distanceTo(P));
+    }
+    if (d > tol) return false;
+  }
+  return true;
+}
+
+// An inside (concave) corner of ONE body: a weldment fused into a single solid on export ("merge result", combine bodies),
+// so the weld edges are concave edges of one part and nothing else is there to weld to. Both points just past the corner
+// on either side (into each face's own metal) are inside the body only at a concave edge. It becomes a weld line like
+// Between 2 faces: face L carries one leg, face R's plane is the mate (its slot holds -(normal)).
+function markConcaveEdges(chains, part) {
+  const mesh = part.mesh;
+  if (!mesh) return;
+  const P = new THREE.Vector3(), Q = new THREE.Vector3(), nl = new THREE.Vector3(), nr = new THREE.Vector3(), d = new THREE.Vector3();
+  const T = makeTester(() => [mesh]);
+  mesh.updateMatrixWorld();
+  for (const ch of chains) {
+    if (ch.virtual || ch.length < 1) continue;
+    const k = Math.min(ch.segN, 5); let ok = 0, cc = 0;
+    for (let j = 0; j < k; j++) {
+      const i = Math.floor(((j + 0.5) / k) * ch.segN), i1 = (i + 1) % ch.n;
+      P.set(ch.pts[3 * i], ch.pts[3 * i + 1], ch.pts[3 * i + 2]); Q.set(ch.pts[3 * i1], ch.pts[3 * i1 + 1], ch.pts[3 * i1 + 2]);
+      if (P.distanceToSquared(Q) < 1e-12) continue; P.add(Q).multiplyScalar(0.5);
+      nl.set(ch.nL[3 * i], ch.nL[3 * i + 1], ch.nL[3 * i + 2]); nr.set(ch.nR[3 * i], ch.nR[3 * i + 1], ch.nR[3 * i + 2]);
+      if (Math.abs(nl.dot(nr)) > 0.95) continue;
+      ok++;
+      d.subVectors(nl, nr).normalize();
+      if (T.isInside(P.clone().addScaledVector(d, 0.3)) && T.isInside(P.clone().addScaledVector(d, -0.3)) &&
+          !T.isInside(P.clone().addScaledVector(nl, 0.3).addScaledVector(nr, 0.3))) cc++;
+    }
+    if (!ok || cc < 0.7 * ok) continue;
+    for (let i = 0; i < ch.nR.length; i++) ch.nR[i] = -ch.nR[i];
+    ch.virtual = true; ch.concave = true; ch.mate = 'R';
+    ch.air = [ch.nL[0] - ch.nR[0], ch.nL[1] - ch.nR[1], ch.nL[2] - ch.nR[2]];
+  }
 }
 
 export async function detectEdges() {
@@ -480,7 +555,8 @@ export async function detectEdges() {
     const ix = intersectionChains(S.parts.map((p) => ({ positions: p.positions, index: p.indexArr })), split.map(segsOf), { diag: S.diag });
     ix.forEach((list, pi) => split[pi].push(...list));
   } catch (err) { console.warn('intersection lines skipped', err); }
-  try { split.forEach((chains, pi) => markLapEdges(chains, S.parts[pi])); } catch (err) { console.warn('overlap edges skipped', err); }
+  try { split.forEach((chains, pi) => { markLapEdges(chains, S.parts[pi]); split[pi] = chains.filter((c) => !c.drop); }); } catch (err) { console.warn('overlap edges skipped', err); }
+  try { split.forEach((chains, pi) => markConcaveEdges(chains, S.parts[pi])); } catch (err) { console.warn('concave edges skipped', err); }
   let total = 0;
   split.forEach((chains, pi) => {
     const part = S.parts[pi];

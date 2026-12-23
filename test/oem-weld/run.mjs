@@ -4,7 +4,8 @@ import { open, load } from './lib.mjs';
 import { CASES as C1 } from './cases.mjs';
 import { CASES as C2 } from './cases-c2.mjs';
 import { CASES as C3 } from './cases-c3.mjs';
-const CASES = [...C1, ...C2, ...C3];
+import { CASES as C4 } from './cases-c4.mjs';
+const CASES = [...C1, ...C2, ...C3, ...C4];
 const OUT = process.env.OUT || '/tmp/oem/'; fs.mkdirSync(OUT, { recursive: true });
 const only = process.argv.slice(2);
 const dirs = ['testdata/oem', ...fs.readdirSync('testdata/oem').filter((d) => d.startsWith('cycle-')).map((d) => 'testdata/oem/' + d)];
@@ -53,6 +54,7 @@ for (const cs of CASES) {
       const el = e.len === 'keys' ? keyLen : e.len; if (el != null && r.len != null && Math.abs(r.len - el) > (e.lenTol || 0.03) * el + 0.5) fails.push(`length ${r.len}, expected ${el.toFixed(1)}`);
     }
   }
+  if (e.nParts != null) { const np = await pg.evaluate(() => __weld.S.parts.length); if (np !== e.nParts) fails.push(`model loaded as ${np} parts, expected ${e.nParts}`); }
   if (r.logs.length) fails.push('console: ' + r.logs.join(' | ').slice(0, 200));
   fails.push(...notes);
   r.pass = !fails.length; r.fails = fails;

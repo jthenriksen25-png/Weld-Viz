@@ -1,3 +1,56 @@
+# Stress cycle 4 (2026-12-23): 10 new parts, 55 welds (poorly modeled CAD)
+
+> **Status V2.4.0:** cycle 4 cases 55/55 (first run 39/55 after harness slips; raw 29/55); full harness 242/243 (only the known 13d open).
+
+Parts: `testdata/oem/cycle-2026-12-23/` (README table). Cases: `test/oem-weld/cases-c4.mjs` (new check `exp.nParts`), expectations written
+before the first run. Run: `npm run build` then `node test/oem-weld/run.mjs 35 36 37 38 39 40 41 42 43 44`. Harness metrics only (lean mode).
+9 of 10 parts carry CAD defects (rule 7). Behaved first time: origami V seam + relief-hole plugs (36), sliver strip / 0.1 step / 0.05 web /
+1.5 mm base seam (37), wire under tab edges incl. Flip and wire-to-plate flare (38), reversed gusset (40e/f), mesh-converted bodies incl.
+tangent run round a 48-facet pipe and refusing a coplanar triangle diagonal (42), bend with no relief + blind plug hole + 8 mm flanges (43),
+beam splice both sides through the access hole (44a-d).
+
+**Harness slips (not app changes):** 10 selectors took the short edges across a plate's thickness (a straight edge has only end points,
+so "every point on the side face" also matched its crossing edges) or the top edge of a lap instead of the root; 40 base made wider (the
+gusset overhung its edge). Corrected before any fix: 39/55.
+
+## C4-1 Weldment fused into one solid: bead built inside the metal (F-50; fixed V2.4.0)
+- 40a-d: upright/gusset/base merged into one body. Expected ordinary fillets; got 48-61% of each bead inside the upright (the edge is a
+  concave edge of one part, so the side logic for "edge of part A against part B" put the bead on the wrong side), or "Nothing is welded".
+- Fix: `markConcaveEdges` (core.js): an edge where points just past the corner into each face's metal are inside the SAME body (and the
+  bisector point is not) becomes a weld line like Between 2 faces (`virtual`, `concave`, mate slot = -(normal)).
+
+## C4-2 Self-overlapping body: inside test fooled, duplicate weld line (F-43, F-44; fixed V2.4.0)
+- 35b/c (hem flush on its wall): bead on the right side but 34% "inside metal": `isInside` used parity with one ray, and the two coincident
+  faces (hem leaving, wall entering) count as one hit. Fix: `makeTester.isInside` uses the winding number per mesh (sign of the hit face
+  normal; same-side hits at the same distance count once; non-zero = inside, so reversed solids still work).
+- 35a (hem 0.1 mm into the wall): two weld lines 0.1 mm apart (the non-manifold line and the hem's buried edge), clicking gave either or
+  both (bead doubled to 220 mm). Fix: `markLapEdges` drops a buried edge that runs alongside an overlap line (`alongside`, 0.3 mm).
+
+## C4-3 Leaky STEP body fell apart into loose faces (F-51, F-35; fixed V2.4.0)
+- 41a-e: an unsewn solid (6 faces, no shared edges) / open shell loaded as 11 unnamed "Part N" one-face parts; every edge came twice
+  (bead doubled, non-manifold) and fillets ran inside the metal. Fix: `readStep` merges a product's unnamed one-face meshes back into one
+  part named after the product (only when every mesh of that product is a single loose face). Open shell (41d/e) now welds too.
+
+## C4-4 Intersection lines ran round the end of a pushed-in gusset (F-49; fixed V2.4.0)
+- 39a/b: gusset pushed 1.5 mm into an angle across its bend. Each intersection line was one side + the 9.3 mm crossing at one end
+  (175 mm), so a click on the side took the end too. Fix: `intersectionChains` splits a line where a face of either body turns > 40 deg
+  (gusset end corners); the bend arc stays in one line (165.9 mm = leg + R4.55 arc + leg, as calculated).
+
+## C4-5 Groove on a bevelled T refused as "T / fillet joint" (W-23; fixed V2.4.0)
+- 44e: 3/4in stem, 45 deg x 10 bevel, groove picked on the bevel root. Got the wrong-type error and a cap half inside metal on the root.
+- Fix: `bevelPrep` (engine.js): root edge with one face on the mate and the other facing it at 18-72 deg = groove prep. The groove fills the
+  bevel flush to the plate face plus a crown (legs = bevel width up the plate, bevel run on the mate; groove + fillet reinforcement look).
+  Info line: "bevel X filled flush + crown". Also groove-type beads built by the fillet builder no longer get NaN (`convex` default).
+
+## Still open
+- 13d (old): two outer corner edges of an open corner -> "Nothing is welded" (Between 2 faces works).
+- 37c: the 0.05 mm web under the mouse hole is welded over as if solid (one bead through the hole region); a shop would wrap/stop at the hole.
+  Not flagged by the metrics; no visual check this cycle.
+- W-23: fillet reinforcement size is the bevel's own crown; a separate reinforcing fillet size is not offered.
+- F-44 curved (S-shaped) hem edge not modeled this cycle (straight hems only).
+
+---
+
 # Stress cycle 3 (2026-12-21): 10 new parts, 50 welds
 
 > **Status V2.2.0:** cycle 3 cases 50/50 (first run 32/50); full harness 187/188 (only the known 13d open).

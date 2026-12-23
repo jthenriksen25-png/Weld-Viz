@@ -309,7 +309,7 @@ function sValues(ch, s0, s1, maxStep) {
  * ------------------------------------------------------------------ */
 export function makeTester(getMeshes) {
   const rc = new THREE.Raycaster();
-  const dir = new V(0.5773, 0.3011, 0.7587).normalize();
+  const dir = new V(0.5773, 0.3011, 0.7587).normalize(), _wn = new V();
   const withDouble = (fn) => {
     const ms = getMeshes();
     const saved = ms.map((m) => m.material.side);
@@ -321,14 +321,20 @@ export function makeTester(getMeshes) {
       return withDouble((ms) => {
         rc.set(p, dir); rc.near = 0; rc.far = Infinity;
         const hits = rc.intersectObjects(ms, false);
-        // parity per mesh (so touching parts with coincident faces don't cancel out); inside = inside any solid
+        // winding number per mesh (so touching parts with coincident faces don't cancel out); inside = inside any solid.
+        // Winding, not parity: a body that overlaps itself (hem lying in its own wall, bodies fused on export) has coincident
+        // faces, one leaving and one entering, hit at the same distance. Hits on a shared edge (same side, same distance)
+        // count once. Non-zero = inside, so a solid whose faces point inwards (reversed by a translator) still counts.
         const per = new Map();
         for (const h of hits) {
           let e = per.get(h.object);
-          if (!e) { e = { count: 0, last: -1 }; per.set(h.object, e); }
-          if (Math.abs(h.distance - e.last) > 1e-5) { e.count++; e.last = h.distance; }
+          if (!e) { e = { w: 0, last: { '1': -1, '-1': -1 }, noN: 0 }; per.set(h.object, e); }
+          if (!h.face) { e.noN++; continue; }
+          _wn.copy(h.face.normal).transformDirection(h.object.matrixWorld);
+          const sg = _wn.dot(dir) > 0 ? 1 : -1;
+          if (Math.abs(h.distance - e.last[sg]) > 1e-5) { e.w += sg; e.last[sg] = h.distance; }
         }
-        for (const e of per.values()) if (e.count % 2 === 1) return true;
+        for (const e of per.values()) if (e.w !== 0) return true;
         return false;
       });
     },
@@ -1287,6 +1293,31 @@ function jointKind(ch, ctx, maxD) {
   return tot ? { butt: butt / tot, mated: mated / tot } : null;
 }
 
+// single-bevel groove prep on a T (PJP / CJP bevel, W-23): the clicked root edge has one face lying on the mate and the
+// other bevelled up away from it (20-72 deg). Returns the bevel face's width (root to the plate face) and its run along the
+// mate, so the groove fills the bevel (plus a crown, i.e. groove + fillet reinforcement) like a fillet with those legs.
+function bevelPrep(ch, ctx, maxD) {
+  if (!ctx.nearestNormal || !ctx.isInside || ch.virtual || ch.flare) return null;
+  const ws = [], runs = [];
+  for (const f of [0.2, 0.5, 0.8]) {
+    const sm = sampleAt(ch, ch.length * f), pa = partOf(ch, sm.seg);
+    const bis = sm.nl.clone().add(sm.nr); if (bis.lengthSq() < 1e-6) continue;
+    const h = ctx.nearestNormal(sm.p.clone().addScaledVector(bis.normalize(), 0.2), pa, maxD); if (!h) continue;
+    for (const [nX, nY] of [[sm.nl, sm.nr], [sm.nr, sm.nl]]) {
+      const c = nY.dot(h.n);
+      if (nX.dot(h.n) > -0.9 || c > -0.3 || c < -0.95) continue; // the bevel faces the mate at 18-72 deg
+      const u = h.n.clone().addScaledVector(nY, -c).normalize();
+      let w = 0;
+      for (let t = 0.25; t < 4 * maxD + 60; t += 0.25) { if (!ctx.isInside(sm.p.clone().addScaledVector(u, t).addScaledVector(nY, -0.2))) { w = t; break; } }
+      if (w > 1) { ws.push(w); runs.push(w * Math.sqrt(Math.max(0, 1 - u.dot(h.n) ** 2))); }
+      break;
+    }
+  }
+  if (ws.length < 2) return null;
+  ws.sort((x, y) => x - y); runs.sort((x, y) => x - y);
+  return { w: ws[ws.length >> 1], run: runs[runs.length >> 1] };
+}
+
 // thickness of the thinner member at an edge (median of a few samples): own part through either of the edge's faces
 // (the smaller: a plate's thickness, not its height), the mate straight through from the root
 // width of the root opening seen from a groove edge: from just under the cap face (nM), across to the other part, along the
@@ -1474,14 +1505,17 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
       fl = flareNormals(chain, legA0, legB0, !!weld.flip, ctx);
       finalizeChain(chain);
     }
-    const legA = fl ? fl.legA : legA0, legB = fl ? fl.legB : legB0, flip = !!weld.flip && !fl;
+    let legA = fl ? fl.legA : legA0, legB = fl ? fl.legB : legB0; const flip = !!weld.flip && !fl;
+    // groove on a bevelled T: fill the bevel (legs = bevel run on the mate, bevel width up the plate) with a crown
+    const bev = type === 'groove' && !p.stitch && !fl ? bevelPrep(chain, ctx, maxD) : null;
+    if (bev) { legA = bev.w; legB = bev.run; stats.legMax = Math.max(stats.legMax || 0, bev.w); stats.bevel = bev; }
     if (fl) stats.legMax = Math.max(stats.legMax || 0, fl.legA, fl.legB);
     if (type === 'plug') { buildPlug(closeSmallGap(chain), p, weld, ctx, mb, dims, errors, stats, dimOff, closedSolid); continue; }
 
     // tacks on a flush butt / outside-corner seam are normal shop practice: build them as small caps, not as an error
     const jk0 = type === 'tack' && !chain0.flare && !chain.virtual && !chain.butt ? jointKind(chain, ctx, maxD) : null;
     const buttTack = !!(jk0 && jk0.butt >= 0.35);
-    const grooveLike = type === 'groove' || buttTack || (!!chain.butt && (type === 'stitch' || type === 'tack'));
+    const grooveLike = (type === 'groove' && !bev) || buttTack || (!!chain.butt && (type === 'stitch' || type === 'tack'));
     const gW = p.width ?? 2 * maxLegAll, gH = p.height ?? Math.max(0.8, 0.25 * maxLegAll);
     const skey = (grooveLike ? 'g:' : 'f:') + chain.key;
     let sideAbs = weld.sides[skey];
@@ -1659,7 +1693,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
       // wrong weld type for the joint: a fillet on a flush butt/mitre seam, or a groove cap on a T/fillet joint
       const jk = type === 'tack' ? jk0 : jointKind(chain, ctx, maxD);
       if (jk && !grooveLike && jk.butt >= 0.35) errors.push('This looks like a butt joint (parts end to end, flush) – a Groove weld fits it; a fillet has no corner to sit in');
-      if (jk && type === 'groove' && jk.butt < 0.1 && jk.mated > 0.6) errors.push('This looks like a T / fillet joint (one part against the face of the other) – use a Fillet weld; a groove cap does not fit it');
+      if (jk && type === 'groove' && !bev && jk.butt < 0.1 && jk.mated > 0.6) errors.push('This looks like a T / fillet joint (one part against the face of the other) – use a Fillet weld; a groove cap does not fit it');
     }
     if (grooveLike && ctx.isInside && (flip || weld.reverse)) {
       // never put a cap on a face that is buried against another part
@@ -1694,7 +1728,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
         // cut by the metal it runs into (bend radius) - like a CAD weld body extruded to a face and trimmed by the part
         const realLo = ch.ext0 || 0, realHi = L - (ch.ext1 || 0);
         const runLo = !ch.closed && aa < realLo - 1e-6 && b > realLo + 1e-6 ? realLo - aa : 0, runHi = !ch.closed && bb > realHi + 1e-6 && a < realHi - 1e-6 ? bb - realHi : 0; // a stitch wrapping past the seam of a loop is not a run-out
-        const { rings, fallbacks, gap } = buildSweep(ch, runLo ? realLo : aa, runHi ? realHi : bb, ctx, { info, legA, legB, maxLeg: Math.max(legA, legB), conv: p.convex, ripAmp, ripPeriod, maxStep, fullLoop, roundEnds: p.ends === 'round', planes: null });
+        const { rings, fallbacks, gap } = buildSweep(ch, runLo ? realLo : aa, runHi ? realHi : bb, ctx, { info, legA, legB, maxLeg: Math.max(legA, legB), conv: p.convex ?? 0.15, ripAmp, ripPeriod, maxStep, fullLoop, roundEnds: p.ends === 'round', planes: null });
         if (gap > 0.25) stats.gap = Math.max(stats.gap || 0, gap);
         stats.fallbacks = (stats.fallbacks || 0) + fallbacks; stats.rings = (stats.rings || 0) + rings.length;
         if (rings.length < 2) { errors.push('Weld too short to build'); continue; }
@@ -1756,7 +1790,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
         const ringAt = (s) => {
           const P = f.p0.clone().addScaledVector(f.t, s - ch.cum[i]);
           const phase = ((s - a) / ripPeriod) * Math.PI * 2;
-          return grooveLike ? grooveRing(P, f, gW, gH, ripAmp, phase, gOff) : filletRing(P, f, nB, legA, legB, fl ? 0.35 * p.convex : p.convex, ripAmp, phase, chk);
+          return grooveLike ? grooveRing(P, f, gW, gH, ripAmp, phase, gOff) : filletRing(P, f, nB, legA, legB, fl ? 0.35 * (p.convex ?? 0.15) : (p.convex ?? 0.15), ripAmp, phase, chk);
         };
         const sv = [lo];
         if (maxStep) { const k = Math.ceil((hi - lo) / maxStep); for (let m = 1; m < k; m++) sv.push(lo + ((hi - lo) * m) / k); }
