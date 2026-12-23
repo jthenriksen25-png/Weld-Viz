@@ -302,6 +302,25 @@ the flat face (max the bar's far side), the flat toe one leg up the face. Result
 35 mm; wire 1 to the lug tab, both sides, 16 mm, bead down to the wire's side. Tests: wire-tab.mjs (split bar, T on bar), flare harness
 cases pass. Not yet verified by JT.
 
+## V2.4.0 – stress cycle 4: poorly modeled CAD (10 new parts, harness 242/243)
+Parts `testdata/oem/cycle-2026-12-23/` (35-44, 9 with CAD defects: self-overlapping hems, origami tray corners + relief holes, sliver
+faces / 0.05 mm web / base seam, wire under tab edges, gusset pushed into a bend, weldment fused into one solid, reversed solid, unsewn
+and open-shell bodies, mesh-converted bodies, no bend relief, blind plug hole, short flanges; beam splice under an access hole, PJP bevel).
+Generator uses raw OCC (`one_solid`, `hem_body`, `box_faces`, `mesh_solid`) so the defects survive export. Cases `test/oem-weld/cases-c4.mjs`
+(new check `exp.nParts`). 39/55 before fixes (raw 29: 10 harness selector slips), 55/55 after. Issue log "Stress cycle 4".
+- **Fused weldment** (`markConcaveEdges`, core.js): a concave edge of ONE body (points just past the corner into each face's metal are
+  inside the same body) becomes a weld line like Between 2 faces (`virtual`, `concave`, mate slot = -(normal)). Was bead inside the metal.
+- **Inside test = winding number** (`makeTester.isInside`, engine.js): sign of each hit face normal, same-side hits at one distance count
+  once, non-zero = inside. Parity was fooled by coincident faces of a self-overlapping body; reversed solids still count as inside.
+- **Duplicate overlap line** (`markLapEdges` + `alongside`): a buried edge running alongside a non-manifold overlap line is dropped.
+- **Leaky STEP** (`readStep`): a product whose meshes are all unnamed single faces (unsewn shell / open shell) is merged into one part
+  named after the product (was N loose "Part N" faces, every edge doubled).
+- **Intersection lines split at sharp turns** (`intersectionChains`): > 40 deg change of either body's face (gusset end corners); a bend
+  arc stays in one line.
+- **Groove on a bevelled T** (`bevelPrep`): root edge with one face on the mate and the other facing it at 18-72 deg fills the bevel flush
+  plus a crown (fillet builder, legs = bevel width / run), no "T / fillet joint" error. Info: "bevel X filled flush + crown".
+- Still open: 13d; 37c 0.05 mm web under a mouse hole welded over as solid; W-23 has no separate reinforcing fillet size.
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -366,4 +385,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.3.3. Older versions are not kept; use git history.
+**Current version:** V2.4.0. Older versions are not kept; use git history.
