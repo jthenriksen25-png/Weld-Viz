@@ -321,6 +321,22 @@ Generator uses raw OCC (`one_solid`, `hem_body`, `box_faces`, `mesh_solid`) so t
   plus a crown (fillet builder, legs = bevel width / run), no "T / fillet joint" error. Info: "bevel X filled flush + crown".
 - Still open: 13d; 37c 0.05 mm web under a mouse hole welded over as solid; W-23 has no separate reinforcing fillet size.
 
+## V2.4.1 – stress cycle 5: slivers, groove seam de-dup, countersunk plugs (10 new parts, harness 304/305)
+Parts `testdata/oem/cycle-2026-12-25/` (45-54, 7 with CAD defects: doubler S-edge as a 2nd body lump, snipe cut 0.05 mm short, plate
+corners over a 0.3 mm gap / 0.4 deg tilt, DXF polyline holes, all-B-spline faces, near-collinear sketch lines, rib from gap into
+interference; plus gusset on a bend radius, double-V / J / PJP, root-gap fillet + contour, countersunk plug, open notch). Cases
+`test/oem-weld/cases-c5.mjs` (new checks `exp.gap`, `exp.info`; page.js returns `gap`). 50/62 before fixes (3 harness slips), 62/62 after.
+Issue log "Stress cycle 5". New IDs F-55..F-57, W-50, W-51.
+- **Weld stops at a sliver** (`thinRanges`, engine.js): where the welded part's leg face ends within min(0.4 mm, 0.3 leg) of the edge (snipe or
+  mouse hole cut a hair short leaves a tongue/web on the same edge) the weld stops; end slivers move start/end in before stitch/tack spacing,
+  middle ones split the weld. Info "stops at N sliver(s)". 37c (0.05 mm web) now 2 beads (case updated).
+- **Groove: both seam edges selected -> one cap** (`dedupSeams`): paths alongside each other within cap width + 2 mm, faces looking the same way.
+- **Plug fill follows the hole wall** (`buildPlug`, flat loops: `wallAt`): countersunk partial fill no longer a slug inside the metal.
+- **Plug refuses a plate outline** (flat loop with metal just inside it): an open notch used to plug the whole plate.
+- `memberThickness` ignores casts ending on another part (false over-welded note on an edge buried in its mate).
+- Info line: root gap over 1/16in adds "AWS D1.1 increases the fillet leg by the gap" (leg unchanged).
+- Still open: 13d; W-23 reinforcing size; 54b inner csk edge fills only the plain hole.
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -328,7 +344,6 @@ Generator uses raw OCC (`one_solid`, `hem_body`, `box_faces`, `mesh_solid`) so t
 - Corner wrap verified on the demo only; **test on real customer STEP files** and report failures.
 - Welds with "Keep bead on the metal" off and virtual (between 2 faces) welds still use the older ring builder.
 - Old saved projects may not reattach to edges after chain-splitting changes.
-- Groove cap de-dup when both seam edges are selected is not done.
 - A few guarded debug hooks remain in `engine.js` (`globalThis.__dbgSweep`, harmless).
 - `hitFace` does a linear triangle scan per hover; may need caching on very large parts.
 - Bead end flush to the picked plane (optional).
@@ -385,4 +400,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.4.0. Older versions are not kept; use git history.
+**Current version:** V2.4.1. Older versions are not kept; use git history.

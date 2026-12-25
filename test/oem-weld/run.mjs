@@ -5,7 +5,8 @@ import { CASES as C1 } from './cases.mjs';
 import { CASES as C2 } from './cases-c2.mjs';
 import { CASES as C3 } from './cases-c3.mjs';
 import { CASES as C4 } from './cases-c4.mjs';
-const CASES = [...C1, ...C2, ...C3, ...C4];
+import { CASES as C5 } from './cases-c5.mjs';
+const CASES = [...C1, ...C2, ...C3, ...C4, ...C5];
 const OUT = process.env.OUT || '/tmp/oem/'; fs.mkdirSync(OUT, { recursive: true });
 const only = process.argv.slice(2);
 const dirs = ['testdata/oem', ...fs.readdirSync('testdata/oem').filter((d) => d.startsWith('cycle-')).map((d) => 'testdata/oem/' + d)];
@@ -48,6 +49,8 @@ for (const cs of CASES) {
       if (r.gapBad && r.type !== 'groove' && r.type !== 'plug') fails.push(`bead does not reach the mating part across the gap at ${r.gapBad}/${r.gapPts} root points (max ${r.gapMax} mm)`);
       if (r.nonManifold) fails.push(`${r.nonManifold} non-manifold edges`);
       if (e.pieces != null) { const [lo, hi] = Array.isArray(e.pieces) ? e.pieces : [e.pieces, e.pieces]; if (r.pieces < lo || r.pieces > hi) fails.push(`pieces ${r.pieces}, expected ${lo === hi ? lo : lo + '-' + hi}`); }
+      if (e.info && !new RegExp(e.info).test(r.info || '')) fails.push(`info line "${r.info || ''}" does not mention /${e.info}/`);
+      if (e.gap && !(r.gap >= e.gap)) fails.push(`no root gap note (gap ${r.gap || 0}, expected >= ${e.gap})`);
       if (e.thin && !r.thin) fails.push('no over-welded thin stock note');
       if (e.mid && r.bb) { const [ax, v, tol] = e.mid, m = (r.bb[0][ax] + r.bb[1][ax]) / 2; if (Math.abs(m - v) > tol) fails.push(`bead centre ${'xyz'[ax]}=${m.toFixed(2)}, expected ${v} +-${tol}`); }
       if (e.access !== undefined && (r.access || false) !== e.access) fails.push(`torch access note ${JSON.stringify(r.access || false)}, expected ${JSON.stringify(e.access)}`);

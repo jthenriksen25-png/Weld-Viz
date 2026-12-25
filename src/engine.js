@@ -1366,6 +1366,34 @@ function blockedRanges(ch, ctx, leg, mating) {
   return out;
 }
 
+// stretches where the welded part's leg face is only a sliver (a snipe or mouse hole cut 0.05 mm short leaves a tongue / web
+// along the joint): no face for the bead to sit on, so the weld stops there like at a real snipe
+function thinRanges(ch, ctx, leg, mating) {
+  const L = ch.length, h = Math.min(0.4, 0.3 * leg), k = Math.min(2000, Math.max(8, Math.ceil(L / 0.5)));
+  const thinAt = (s) => {
+    const sm = sampleAt(ch, s), nF = mating === 'L' ? sm.nr : sm.nl, nO = mating === 'L' ? sm.nl : sm.nr;
+    const u = nO.clone().addScaledVector(nF, -nO.dot(nF));
+    if (u.lengthSq() < 1e-4) return false;
+    u.normalize().negate();
+    const q = sm.p.clone().addScaledVector(u, h);
+    // metal just under the face, or a little deeper (a sliver strip standing proud of the real face is still a face)
+    return !ctx.isInside(q.clone().addScaledVector(nF, -0.03)) && !ctx.isInside(q.addScaledVector(nF, -0.25));
+  };
+  const S = []; for (let i = 0; i < k; i++) S.push((L * (i + 0.5)) / k);
+  const flags = S.map(thinAt);
+  const n = flags.filter(Boolean).length;
+  if (!n || n > 0.9 * k) return [];
+  const edge = (lo, hi, loThin) => { for (let j = 0; j < 12; j++) { const m = (lo + hi) / 2; if (thinAt(m) === loThin) lo = m; else hi = m; } return (lo + hi) / 2; };
+  const out = [];
+  for (let i = 0; i < k; i++) {
+    if (!flags[i]) continue;
+    let j = i; while (j + 1 < k && flags[j + 1]) j++;
+    if (S[j] - S[i] + L / k >= 0.8) out.push([i === 0 ? 0 : edge(S[i - 1], S[i], false), j === k - 1 ? L : edge(S[j], S[j + 1], true)]);
+    i = j;
+  }
+  return out;
+}
+
 // can a torch (straight, ~16 mm nozzle, 150 mm long) reach the root? 'enclosed' = inside a closed part, 'tight' = no straight path
 function torchAccess(ch, ctx, leg, mating) {
   const S = cornerDirs(ch, ctx, leg, 7, mating).filter(Boolean);
@@ -1428,7 +1456,7 @@ function memberThickness(ch, ctx, maxD) {
     for (const [n, o] of [[sm.nl, sm.nr], [sm.nr, sm.nl]]) {
       const q = sm.p.clone().addScaledVector(n, -0.05).addScaledVector(o, -0.05);
       const d = ctx.castRay(q, n.clone().negate(), 200);
-      if (d != null && d > 0.05) own = Math.min(own, d + 0.05);
+      if (d != null && d > 0.05 && !(ctx.sDist && ctx.sDist(q.clone().addScaledVector(n, -d), pa) > 0.02)) own = Math.min(own, d + 0.05);
     }
     const bis = sm.nl.clone().add(sm.nr);
     const h = bis.lengthSq() > 1e-6 ? ctx.nearestNormal(sm.p.clone().addScaledVector(bis.normalize(), 0.2), pa, maxD) : null;
@@ -1474,6 +1502,29 @@ function freeEnds(ch, ctx, maxD) {
   return [a, L - b];
 }
 
+// both edges of one groove seam selected (the two bevel or plate edges either side of the opening): one cap, not two.
+// A path is dropped when it runs alongside an earlier one, within the cap width, over most of its length.
+function dedupSeams(paths, reach) {
+  const out = [];
+  const near = (a, b) => {
+    const n = Math.max(4, Math.min(40, Math.ceil(b.length / 5))); let hit = 0;
+    for (let k = 0; k <= n; k++) {
+      const sm = sampleAt(b, Math.min(b.length - 1e-6, (b.length * k) / n)); let d = Infinity;
+      for (let i = 0; i < a.segN; i++) {
+        const j = (i + 1) % a.n, A = new V(a.pts[3 * i], a.pts[3 * i + 1], a.pts[3 * i + 2]), B = new V(a.pts[3 * j], a.pts[3 * j + 1], a.pts[3 * j + 2]);
+        const ab = B.clone().sub(A), u = Math.max(0, Math.min(1, sm.p.clone().sub(A).dot(ab) / (ab.lengthSq() || 1)));
+        d = Math.min(d, A.addScaledVector(ab, u).distanceTo(sm.p));
+      }
+      if (d < reach) hit++;
+    }
+    return hit >= 0.8 * (n + 1);
+  };
+  // which way the seam's faces look (a cap on top and a back weld underneath are two welds)
+  const look = (c) => { const sm = sampleAt(c, c.length / 2); return sm.nl.clone().add(sm.nr).normalize(); };
+  for (const c of paths) if (!out.some((o) => look(o).dot(look(c)) > 0.5 && near(o, c) && near(c, o))) out.push(c);
+  return out;
+}
+
 export function buildWeld(weld, chainsIn, ctx = {}) {
   const p = weld.params, type = weld.type;
   const mb = new MeshBuilder();
@@ -1494,7 +1545,8 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
   const maxD = Math.max(2, type === 'groove' || type === 'plug' ? 0.4 * sizeRef : (GAP_MAX + 0.05) * sizeRef);
 
   // plug/slot: the edges of one hole may come as several pieces (e.g. a slot = 2 lines + 2 arcs) – join them into the loop
-  const paths = type !== 'plug' && weld.link === false ? chainsIn : mergeChains(chainsIn);
+  let paths = type !== 'plug' && weld.link === false ? chainsIn : mergeChains(chainsIn);
+  if (type === 'groove' && paths.length > 1) paths = dedupSeams(paths, Math.max(p.width || 10, 4) + 2);
 
   for (const chain0 of paths) {
     // flare weld (pipe / round bar / bend radius against another face): the curved faces are replaced by chord planes
@@ -1589,6 +1641,20 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
         if (!(p.endPlane && p.lenMode !== 'length') && fr[1] > 0.5 && refB > L - fr[1]) { stats.trimmed = (stats.trimmed || 0) + refB - (L - fr[1]); refB = L - fr[1]; }
       }
     }
+    // a sliver at either end (snipe cut a hair short): the weld starts / ends where the real face begins, so stitches and tacks
+    // are spaced over the weldable length; slivers in the middle split the weld further down
+    let midThin = null;
+    if (!grooveLike && type !== 'plug' && !chain.virtual && !chain0.flare && ctx.isInside && !ch.closed) {
+      midThin = [];
+      // only over the real edge: a run-out to a picked flat face has no face of its own (standing rule: it runs on to the face)
+      const rLo = (ch.ext0 || 0) + 0.5, rHi = L - (ch.ext1 || 0) - 0.5;
+      for (const [a, b] of thinRanges(ch, ctx, maxLegAll, mating)) {
+        if ((ch.ext0 > 0 && a < rLo) || (ch.ext1 > 0 && b > rHi)) continue;
+        if (a < 1e-6 && !p.startPlane && refA < b) { refA = b; stats.sliver = (stats.sliver || 0) + 1; }
+        else if (b > L - 1e-6 && !(p.endPlane && p.lenMode !== 'length') && refB > a) { refB = a; stats.sliver = (stats.sliver || 0) + 1; }
+        else if (a > 1e-6 && b < L - 1e-6) midThin.push([a, b]);
+      }
+    }
     let { intervals, s0, s1 } = computeIntervals(type, p, L, refA, refB);
     if (p.angular && (type === 'stitch' || (type === 'groove' && p.stitch))) {
       // spacing / start given in degrees around a round feature
@@ -1625,6 +1691,8 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
     if (!grooveLike && type !== 'plug' && !chain.virtual && !chain0.flare && ctx.isInside && intervals.length) {
       // a part sitting across the joint (stiffener with a square corner, no snipe; overlapping wall): the weld stops at its faces
       const bl = blockedRanges(ch, ctx, maxLegAll, mating);
+      const th = midThin || [];
+      if (th.length) { stats.sliver = (stats.sliver || 0) + th.length; bl.push(...th); }
       if (bl.length) {
         const out = [];
         for (const [a, b] of intervals) {
@@ -1632,7 +1700,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
           for (const [x, y] of bl) cur = cur.flatMap(([u, v]) => (y <= u || x >= v ? [[u, v]] : [[u, x], [y, v]]).filter(([m, n]) => n - m > 0.5));
           out.push(...cur);
         }
-        if (out.length !== intervals.length || out.some(([u, v], i) => !intervals[i] || Math.abs(u - intervals[i][0]) + Math.abs(v - intervals[i][1]) > 1e-3)) stats.crossed = (stats.crossed || 0) + bl.length;
+        if (out.length !== intervals.length || out.some(([u, v], i) => !intervals[i] || Math.abs(u - intervals[i][0]) + Math.abs(v - intervals[i][1]) > 1e-3)) stats.crossed = (stats.crossed || 0) + bl.length - th.length;
         intervals = out;
         if (!intervals.length) { errors.push('Another part sits across this whole joint – nothing to weld here'); continue; }
       }
@@ -1983,6 +2051,17 @@ function buildPlug(chain, p, weld, ctx, mb, dims, errors, stats, dimOff, closedS
       }
     }
   }
+  // the loop must be a hole: just inside it (toward the centre, under its face) is air. The outline of a plate (picked via an
+  // open notch at its edge, which has no loop of its own) has metal inside
+  if (ctx.isInside && pts.every((q) => Math.abs(q.clone().sub(c).dot(axis)) < 0.2)) {
+    let metal = 0, tot = 0;
+    for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 16))) {
+      const r = c.clone().sub(pts[i]); r.addScaledVector(axis, -r.dot(axis));
+      if (r.lengthSq() < 1e-6) continue;
+      tot++; if (ctx.isInside(pts[i].clone().addScaledVector(r.normalize(), 0.3).addScaledVector(axis, -0.1))) metal++;
+    }
+    if (tot && metal > 0.7 * tot) { errors.push('This loop is the outside edge of the part, not a hole – a plug/slot weld fills a closed hole; for an open notch, weld its sides with a Fillet'); return; }
+  }
   let depth = weld.autoDepth[chain.key];
   if (depth === undefined) {
     depth = 6;
@@ -2016,6 +2095,16 @@ function buildPlug(chain, p, weld, ctx, mb, dims, errors, stats, dimOff, closedS
   // closed), then a smooth dome - toes on the loop, a low crown in the middle (parabolic profile, no point at the top), and
   // the dips of a loop that is not flat (hole over a bend / corner seam) eased out toward the middle
   const rel = resampleLoop(pts, Math.min(160, Math.max(48, Math.round(chain.length / 0.6)))).map((q) => q.sub(c));
+  // a flat loop: the fill's sides follow the hole wall at each height (countersunk / counterbored hole: the 50 % fill of a
+  // countersink is narrower than its top edge, the part below the countersink is the plain hole)
+  const flatLoop = rel.every((r) => Math.abs(r.dot(axis)) < 0.2);
+  const inPl = rel.map((r) => r.clone().addScaledVector(axis, -r.dot(axis)));
+  const wallAt = (h) => inPl.map((r) => {
+    const o = c.clone().addScaledVector(axis, h), L0 = r.length();
+    if (!flatLoop || !ctx.castRay || L0 < 1e-6 || (ctx.isInside && ctx.isInside(o))) return o.add(r);
+    const u = r.clone().divideScalar(L0), d = ctx.castRay(o, u, L0 + 0.5);
+    return o.addScaledVector(u, d !== null && d > 0.05 ? Math.min(L0, d) : L0);
+  });
   if (p.crown > 0 && recess < 1e-6) {
     const M = rel.length, W = Math.max(2, Math.round(M / 10)), smooth = rel.map((_, i) => {
       const a = new V();
@@ -2044,15 +2133,18 @@ function buildPlug(chain, p, weld, ctx, mb, dims, errors, stats, dimOff, closedS
     mb.strip(rings);
     mb.fan(c.clone().addScaledVector(axis, hc + hOf(0)), rings[K - 1].slice().reverse()); // same winding as the strip
   } else {
-    const ring = rel.map((r) => base.clone().add(r));
+    const ring = recess > 1e-6 ? wallAt(-recess) : rel.map((r) => base.clone().add(r));
     ring.push(ring[0].clone());
     mb.fan(base, ring);
   }
   if (closedSolid) {
-    const top = rel.map((r) => base.clone().add(r)), bot = rel.map((r) => c.clone().addScaledVector(axis, -depth).add(r));
-    top.push(top[0].clone()); bot.push(bot[0].clone());
-    mb.strip([bot, top]);
-    mb.fan(c.clone().addScaledVector(axis, -depth), bot);
+    // side wall from the bottom up to the fill surface's edge, following the hole at each height
+    const NL = flatLoop ? 8 : 1, top = recess > 1e-6 ? wallAt(-recess) : rel.map((r) => base.clone().add(r)), walls = [];
+    for (let k = 0; k < NL; k++) walls.push(flatLoop ? wallAt(-depth + 0.02 + ((depth - recess - 0.02) * k) / NL) : rel.map((r) => c.clone().addScaledVector(axis, -depth).add(r)));
+    walls.push(top);
+    for (const w of walls) w.push(w[0].clone());
+    mb.strip(walls);
+    mb.fan(c.clone().addScaledVector(axis, -depth + (flatLoop ? 0.02 : 0)), walls[0]);
   }
   let far = 0, fi = 0;
   for (let i = 0; i < n; i++) { const d = pts[i].distanceTo(pts[0]); if (d > far) { far = d; fi = i; } }
