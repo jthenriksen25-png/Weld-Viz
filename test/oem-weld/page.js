@@ -29,7 +29,7 @@ T.build = () => {
   const c = __weld.core, S = __weld.S, w = S.editing.weld, type = w.type;
   clearTimeout(w._t);
   const t0 = performance.now(); c.rebuildWeld(w); const ms = performance.now() - t0;
-  const out = { type, keys: w.chainKeys.join(' '), nKeys: w.chainKeys.length, ms: Math.round(ms), err: w.errors, count: w.stats && w.stats.count, len: w.stats && +w.stats.totalLen.toFixed(1), info: w.stats && w.stats.info, thin: w.stats && w.stats.thin, access: w.stats && w.stats.access };
+  const out = { type, keys: w.chainKeys.join(' '), nKeys: w.chainKeys.length, ms: Math.round(ms), err: w.errors, count: w.stats && w.stats.count, len: w.stats && +w.stats.totalLen.toFixed(1), info: w.stats && w.stats.info, thin: w.stats && w.stats.thin, access: w.stats && w.stats.access, gap: w.stats && w.stats.gap };
   if (!w.mesh) { out.mesh = false; return out; }
   const g = w.mesh.geometry, pa = g.attributes.position.array, idx = g.index ? g.index.array : null;
   const nV = pa.length / 3; let nan = 0;

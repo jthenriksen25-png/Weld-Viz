@@ -1,3 +1,59 @@
+# Stress cycle 5 (2026-12-25): 10 new parts, 62 welds (mostly poorly modeled CAD)
+
+> **Status V2.4.1:** cycle 5 cases 62/62 (first run 50/62; 3 of the 12 misses were harness slips); full harness 304/305 (only the known 13d open).
+
+Parts: `testdata/oem/cycle-2026-12-25/` (README table). Cases: `test/oem-weld/cases-c5.mjs` (new checks `exp.gap`, `exp.info`),
+expectations written before the first run. Run: `npm run build` then `node test/oem-weld/run.mjs 45 46 47 48 49 50 51 52 53 54`.
+Harness metrics only (lean mode). 7 of 10 parts carry CAD defects (rule 7). Behaved first time: doubler lump with an S-shaped edge
+(45a/b), gusset edge running flat + bend radius + flat incl. stitches across the bend (45c/d), plate corners over a 0.3 mm gap and a
+0.4 deg tilt (47), polygon plug holes / polyline slot (48a-c, g), every face a B-spline surface incl. a Flat-face end and Between 2 faces
+(49), nearly collinear sketch lines incl. a 0.04 mm segment picked up by Tangent edges (50), a rib going from a 1 mm gap into 1 mm of
+interference (51a/b), double-V / J / PJP caps (52a,b,d-g), concave / flat contour (53c/d), countersunk plug full fill (54a/b), notch
+sides as a fillet (54e).
+
+**Harness slips (not app changes):** 45e selector took the 9.5 mm edges across the gusset (joined both sides into one loop); 48 generator
+dropped the corner tangent points (outline had a 0.7 mm kink, the click missed it); 49e camera looked through the upright at the bar.
+**Expectation corrected:** 51c, the gusset sits on the +y side of the rib, so that side is 146 mm (2 stitches): 5 pieces / 150 mm.
+
+## C5-1 Snipe cut 0.05 mm short: weld ran on along the tongue (F-26; fixed V2.4.1)
+46a-c, f: bottom edge of a gusset whose snipe leaves a 0.05 mm tongue along the base is one B-rep edge (99 mm); the bead ran the full
+99 mm, wrapping up the snipe, and tacks/stitches were spaced over it. Expected: stops at the snipe (85 mm). Fix: `thinRanges` (engine.js)
+samples the edge every 0.5 mm; where the welded part's leg face ends within min(0.4 mm, 0.3 leg) of the edge (point just under the face,
+and 0.25 deeper, both air) it is a sliver. Slivers at an end move the start/end in before stitches/tacks are spaced (like `freeEnds`),
+slivers in the middle split the weld (like `blockedRanges`). Info: "stops at N sliver(s) of the part". Also fixes the open 37c (0.05 mm
+web under a mouse hole): now 2 beads, 193 mm (case updated).
+
+## C5-2 Both edges of one groove seam selected: two caps on top of each other (W-16; fixed V2.4.1)
+52c: known leftover ("groove cap de-dup"). Fix: `dedupSeams` drops a groove path that runs alongside an earlier one within cap width + 2
+mm over 80 % of both, and whose faces look the same way (a top cap and a back weld stay two welds).
+
+## C5-3 Countersunk plug, partial fill built as a Ø22 slug inside the metal (W-50; fixed V2.4.1)
+54c: the plug's sides were a straight prism of the clicked loop (Ø22 csk top edge) down to the base; a 50 % fill surface sat 2 mm into
+the metal (99 % of the bead "deep in metal"). Fix (`buildPlug`, flat loops): the fill surface edge and the side wall follow the hole wall
+at each height (ray from the axis out to the wall), so the fill is the countersink cone above, the plain hole below.
+
+## C5-4 Open notch as a plug filled the whole plate (W-51; fixed V2.4.1)
+54d: a notch at the plate edge has no loop of its own; the loop search returned the plate's outline and the plug filled the whole
+plate (800 mm loop). Expected: clear refusal (notch weld not supported). Fix: `buildPlug` refuses a flat loop whose inside (just in from
+the edge, under its face) is metal: "This loop is the outside edge of the part, not a hole ... weld its sides with a Fillet".
+
+## C5-5 False "over-welded thin stock" note where the edge is buried in the mate (fixed V2.4.1)
+51c (rib 1 mm into the base) reported 0.7 mm member thickness: `memberThickness` measured from a point inside the base up to the base top.
+Now a cast that ends on another part is ignored.
+
+## C5-6 Fillet in a root gap: no D1.1 size note (W-13; added V2.4.1)
+53a: gap bridged correctly. The info line now adds "over 1/16in: AWS D1.1 increases the fillet leg by the gap" when the gap is over
+1.6 mm (fillet/stitch/tack). The leg itself is not changed (the drawing size is kept).
+
+## Still open
+- 13d (old): two outer corner edges of an open corner -> "Nothing is welded" (Between 2 faces works).
+- W-23: no separate reinforcing fillet size. W-05 staggered stitches, W-29 spot, W-30 stud, W-35 multi-pass still not supported.
+- 54b: clicking the inner (Ø14) edge of a countersunk hole fills only the plain hole up to the countersink (the countersink stays empty).
+- F-44 on one connected body with a curved edge: the generator could only write the doubler as a 2nd lump of the body, which the app
+  loads as its own part (45); the SJ35896 S-edge remains the only test of the one-connected-body case.
+
+---
+
 # Stress cycle 4 (2026-12-23): 10 new parts, 55 welds (poorly modeled CAD)
 
 > **Status V2.4.0:** cycle 4 cases 55/55 (first run 39/55 after harness slips; raw 29/55); full harness 242/243 (only the known 13d open).

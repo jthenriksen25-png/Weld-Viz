@@ -23,7 +23,7 @@ export const CASES = [
   // 37 sliver strip on the weld edge (F-47), 0.05 mm web under a mouse hole (F-26), rib across a 1.5 mm base seam (W-49)
   { id: '37a', f: '37', what: 'Rib with 0.2 mm sliver strip (0.05 proud) on the root, fillet 6', sel: G(2, 'q[1]<-44.9&&Math.abs(q[2]-10)<0.1'), type: 'fillet', exp: { pieces: 1, len: 120 } },
   { id: '37b', f: '37', what: 'Rib other side, 0.1 mm step where two cuts meet, fillet 6', sel: G(2, 'q[1]>-35.1&&Math.abs(q[2]-10)<0.1'), type: 'fillet', exp: { pieces: 1, len: 120.1 } },
-  { id: '37c', f: '37', what: 'Rib across the 1.5 mm base seam and over the 0.05 mm web, fillet 6', sel: G(3, 'Math.abs(q[1]-35)<0.1&&Math.abs(q[2]-10)<0.1'), type: 'fillet', exp: { pieces: 1, len: 200 } },
+  { id: '37c', f: '37', what: 'Rib across the 1.5 mm base seam and over the 0.05 mm web, fillet 6', sel: G(3, 'Math.abs(q[1]-35)<0.1&&Math.abs(q[2]-10)<0.1'), type: 'fillet', exp: { pieces: 2, len: 193, note: 'V2.4.1: the 0.05 mm web is a sliver, not a face: the weld stops where the rib face under the hole is under 0.4 mm tall' } },
   { id: '37d', f: '37', what: 'Rib 2 other side, stitch 40 @ 100', sel: G(3, 'Math.abs(q[1]-45)<0.1&&Math.abs(q[2]-10)<0.1'), type: 'stitch', params: { stitchLen: 40, pitch: 100 }, exp: { pieces: 3, len: 120 } },
   { id: '37e', f: '37', what: 'Sliver side, 3 spaced tacks', sel: G(2, 'q[1]<-44.9&&Math.abs(q[2]-10)<0.1'), type: 'tack', params: { placement: 'spaced', count: 3 }, exp: { pieces: 3 } },
   // 38 10 mm wire under 4 mm tabs, contact at the tab EDGE (F-48)
