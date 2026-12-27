@@ -1,3 +1,57 @@
+# Stress cycle 6 (2026-12-27): 10 new parts, 54 welds (mostly poorly modeled CAD)
+
+> **Status V2.5.0:** cycle 6 cases 53/54 (first run 39/54; 7 of the 15 misses were harness selector slips, so 45/54 real); full harness
+> 357/359 (open: the known 13d and 62b).
+
+Parts: `testdata/oem/cycle-2026-12-27/` (README table). Cases: `test/oem-weld/cases-c6.mjs` (new check `exp.zmin` = the groove bead must
+reach down into the opening), expectations written before the first run. Run: `npm run build` then
+`node test/oem-weld/run.mjs 55 56 57 58 59 60 61 62 63 64`. Harness metrics only (lean mode). 8 of 10 parts carry CAD / fit-up defects.
+Behaved first time: intersection loops of untrimmed HSS / pipe members (55, F-60), knife plate in a slotted pipe incl. the weld stopping
+where the plate ends 20 mm short of the slot end (56, W-52), weld lines over bases and lap bars split into 2 bodies (57a/d/e, F-58),
+S-shaped hem edge on one connected body with coincident faces (59, F-44), open corner with a 1 -> 4.3 mm springback gap incl. Between
+2 faces (60), 16 mm multi-pass fillet, offsets, fixed length, 0 -> 2.4 mm tapered root gap (63), gusset across an angle split into
+3 bodies at the bend (64).
+
+**Harness slips (not app changes):** 55a/c/e loop selector cut off the tube's corner radii (max(|dx|,|dz|) > 14.5 is false on the arcs);
+57b/e and 63a/f selectors also took the short end edges (straight edges only have end points; min length added).
+
+## C6-1 Staggered intermittent not supported (W-05; fixed V2.5.0)
+57c: both sides of a rib, 40 @ 100, staggered: got the chain pattern (6 stitches opposite each other). Expected 5 (3 + 2 in between).
+Fix: new stitch option `stagger` (editor: "Staggered (both sides: 2nd side offset 1/2 pitch)"): every second path of the weld has its
+stitches moved half the pitch along and the ones that no longer fit dropped (`buildWeld`, after `computeIntervals`). Callout shows
+"staggered".
+
+## C6-2 Edge buried inside another part welded anyway (F-59; fixed V2.5.0)
+58c/f: a gusset copy mirrored about the wrong plane overlaps the first by 5 mm; its inner bottom / back edges lie inside the other
+gusset. Got a full bead inside the metal (11 % deep). Expected: clear refusal. Fix: `buriedRanges` (engine.js): along the edge, the
+points 0.3 mm off either face, 0.3 and 0.6 leg up it, inside a THIRD part (not the welded part, not its mate: `ctx.insideParts`, new;
+`makeTester.insideObjs`) are buried; > 80 % buried = the whole edge ("This edge is buried inside another part"), shorter stretches
+(>= 1 leg) split the weld like `blockedRanges`. Info: "skips N stretch(es) buried inside another part". Off with Flip. First version
+(any part) cut 11a / 14d at acute corners, where those points lie inside the mate.
+
+## C6-3 High-low butt: groove on the root side warned "T / fillet joint" (F-61; fixed V2.5.0)
+61b: back gouge cap on the root side of a single-V whose plates are 1.5 mm high-low. `jointKind` only counted a butt when the mate's face
+continues this face within 1 mm, so the step read as a T. Fix: `jointKind` also returns `hilo` (mate face parallel, same normal, up to
+3.5 mm off); the groove "T / fillet joint" warning needs butt + hilo < 10 %. The fillet "looks like a butt" warning is unchanged.
+
+## C6-4 Groove cap did not fill the V / bevel (W-15, W-20; fixed V2.5.0)
+61a/e: single-V and PJP bevel caps were a thin cap on top; the opening under it stayed empty (bead bottom at the plate top). Fix:
+`grooveProfile` walks down the middle of the opening from under the cap, re-centring between the walls (`castRay` both ways), until it
+closes, meets metal, opens out under the plates or widens again (hollow section); `grooveRing` then adds both walls and the root to the
+section, so the bead fills the prep. Only for Groove with a detected opening (gap > 0.2 mm). Info: "cap centred on the X opening, filled
+Y deep".
+
+## C6-5 Mitre groove loop: open root faces at the loop seam, both loops = two caps (W-24; fixed V2.5.0)
+62a/d: a full-loop groove cap had 3 open edges at the loop's start (the root face strip was never closed round the loop); selecting both
+mitre loops gave two caps (`dedupSeams` compared the faces' look at the two loops' mid-points, and the two loops of a mitre look ~90 deg
+apart). Fix: root strips close round a full loop; `dedupSeams` compares at matching places and accepts > -0.3 for two closed loops (a
+back weld still looks the opposite way).
+
+## C6-6 Tacks on a mitre loop (W-24; OPEN)
+62b: 4 spaced tacks round a mitre are all built as caps (the seam is 48 % flush butt); the one on the inside corner (a concave 90 deg
+corner where a fillet tack belongs) lies flat and runs into the other tube. Needs a per-tack joint decision (cap on flush / outside
+stretches, fillet in the inside corner). Groove caps round the same loop are fine.
+
 # Stress cycle 5 (2026-12-25): 10 new parts, 62 welds (mostly poorly modeled CAD)
 
 > **Status V2.4.1:** cycle 5 cases 62/62 (first run 50/62; 3 of the 12 misses were harness slips); full harness 304/305 (only the known 13d open).
