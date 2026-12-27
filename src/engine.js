@@ -316,8 +316,10 @@ export function makeTester(getMeshes) {
     ms.forEach((m) => (m.material.side = THREE.DoubleSide));
     try { return fn(ms); } finally { ms.forEach((m, i) => (m.material.side = saved[i])); }
   };
-  return {
-    isInside(p) {
+  const T = {
+    isInside(p) { return T.insideObjs(p, true).length > 0; },
+    // the meshes (parts) the point is inside of; first = stop at the first one
+    insideObjs(p, first = false) {
       return withDouble((ms) => {
         rc.set(p, dir); rc.near = 0; rc.far = Infinity;
         const hits = rc.intersectObjects(ms, false);
@@ -334,8 +336,9 @@ export function makeTester(getMeshes) {
           const sg = _wn.dot(dir) > 0 ? 1 : -1;
           if (Math.abs(h.distance - e.last[sg]) > 1e-5) { e.w += sg; e.last[sg] = h.distance; }
         }
-        for (const e of per.values()) if (e.w !== 0) return true;
-        return false;
+        const out = [];
+        for (const [o, e] of per) if (e.w !== 0) { out.push(o); if (first) break; }
+        return out;
       });
     },
     castRay(o, d, far = Infinity) {
@@ -346,6 +349,7 @@ export function makeTester(getMeshes) {
       });
     },
   };
+  return T;
 }
 
 /* ------------------------------------------------------------------ *
@@ -703,7 +707,36 @@ function filletRing(P, f, nB, a, b, conv, ripAmp, phase, chk) {
   return { ring, root: P.clone() };
 }
 
-function grooveRing(P, f, w, h, ripAmp, phase, off = 0) {
+// groove opening below the cap (V / bevel / J prep, root opening): walk down the middle of the opening from just under the cap
+// face, re-centring between the two walls, until it closes, meets metal or opens out under the plates. Returns both walls as
+// [lat, depth] (lat along the cap toward the clicked plate, depth below the cap face, from the clicked edge P), or null.
+function grooveProfile(P, f, off, gW, ctx) {
+  const nT = f.nM, nO = f.nS, c = nT.dot(nO);
+  const dIn = nO.clone().multiplyScalar(-1).addScaledVector(nT, c);
+  if (dIn.lengthSq() < 1e-8) return null;
+  dIn.normalize();
+  const dOut = dIn.clone().negate(), down = nT.clone().negate();
+  let q = P.clone().addScaledVector(dIn, -off).addScaledVector(down, 0.05);
+  if (ctx.isInside(q)) return null;
+  let wPrev = Infinity;
+  const own = [], oth = [], step = 0.4, lim = 2 * gW + 4, loc = (v) => { const r = v.clone().sub(P); return [r.dot(dIn), r.dot(down)]; };
+  for (let d = step; d < 3 * gW + 10; d += step) {
+    const nq = q.clone().addScaledVector(down, step);
+    if (ctx.isInside(nq)) break;
+    const a = ctx.castRay(nq, dIn, lim), b = ctx.castRay(nq, dOut, lim);
+    if (a == null || b == null) break; // out under the plates (full penetration through the root opening)
+    if (a + b > wPrev + 0.5) break; // the opening widens again: past the plates (e.g. into a hollow section)
+    wPrev = a + b;
+    q = nq.addScaledVector(dIn, (a - b) / 2);
+    own.push(loc(q.clone().addScaledVector(dIn, (a + b) / 2))); oth.push(loc(q.clone().addScaledVector(dOut, (a + b) / 2)));
+    if (a + b < 0.3) break;
+  }
+  if (own.length < 3) return null;
+  const pick = (arr) => { const n = Math.min(10, arr.length), out = []; for (let i = 0; i < n; i++) out.push(arr[Math.round((i * (arr.length - 1)) / Math.max(1, n - 1))]); return out; };
+  return { own: pick(own), oth: pick(oth), root: loc(q), depth: loc(q)[1] };
+}
+
+function grooveRing(P, f, w, h, ripAmp, phase, off = 0, prof = null) {
   const nT = f.nM, nO = f.nS;
   const c = nT.dot(nO);
   const dIn = nO.clone().multiplyScalar(-1).addScaledVector(nT, c);
@@ -714,6 +747,11 @@ function grooveRing(P, f, w, h, ripAmp, phase, off = 0) {
   for (let k = 0; k <= N_SEG; k++) {
     const u = k / N_SEG, s = (0.5 - u) * w;
     ring.push(P.clone().addScaledVector(dIn, s - off).addScaledVector(nT, hh * Math.cos((Math.PI * s) / w)));
+  }
+  if (prof) {
+    // fill the opening: own wall bottom -> up to the clicked edge, the cap, the other wall top -> bottom, closed at the root
+    const at = ([l, d]) => P.clone().addScaledVector(dIn, l).addScaledVector(nT, -d);
+    return { ring: [...prof.own.slice().reverse().map(at), P.clone(), ...ring, ...prof.oth.map(at)], root: at(prof.root) };
   }
   return { ring, root: P.clone() };
 }
@@ -1265,7 +1303,7 @@ const planesFor = (p, refA, refB) => ({
 // flush (coplanar, same side = butt / mitre seam) and fraction where a part is against the edge at all
 function jointKind(ch, ctx, maxD) {
   if (!ctx.nearestNormal || ch.virtual || ch.flare) return null;
-  let butt = 0, mated = 0, tot = 0;
+  let butt = 0, mated = 0, tot = 0, hilo = 0;
   const N = Math.max(8, Math.min(24, Math.round(ch.length / 10)));
   for (let k = 0; k < N; k++) {
     const sm = sampleAt(ch, ch.length * (k + 0.5) / N), pa = partOf(ch, sm.seg);
@@ -1274,7 +1312,7 @@ function jointKind(ch, ctx, maxD) {
     tot++;
     const qb = sm.p.clone().addScaledVector(bis.normalize(), 0.2);
     if (ctx.nearestNormal(qb, pa, maxD)) mated++;
-    let isButt = false;
+    let isButt = false, isHL = false;
     for (const [nX, nY] of [[sm.nl, sm.nr], [sm.nr, sm.nl]]) {
       const dir = nY.clone().addScaledVector(nX, -nY.dot(nX));
       if (dir.lengthSq() < 1e-4) continue;
@@ -1282,15 +1320,20 @@ function jointKind(ch, ctx, maxD) {
       for (const d of [0.6, 1.5, 2.6, 3.8]) {
         const q = sm.p.clone().addScaledVector(dir, d).addScaledVector(nX, 0.3);
         const h = ctx.nearestNormal(q, pa, 0.9);
-        if (!h || h.n.dot(nX) < 0.9) continue;
+        if (!h || h.n.dot(nX) < 0.9) {
+          // high-low (plates of a butt not flush, F-61): the mate's face is parallel but up to ~3.5 mm off this one
+          const h2 = !isHL && ctx.nearestNormal(q, pa, 3.8);
+          if (h2 && h2.n.dot(nX) > 0.9) { const r2 = h2.pt.clone().sub(sm.p); if (Math.abs(r2.dot(nX)) < 3.5 && r2.dot(dir) > 0.1) isHL = true; }
+          continue;
+        }
         const r = h.pt.clone().sub(sm.p);
         if (Math.abs(r.dot(nX)) < 1 && r.dot(dir) > 0.1) { isButt = true; break; }
       }
       if (isButt) break;
     }
-    if (isButt) butt++;
+    if (isButt) butt++; else if (isHL) hilo++;
   }
-  return tot ? { butt: butt / tot, mated: mated / tot } : null;
+  return tot ? { butt: butt / tot, mated: mated / tot, hilo: hilo / tot } : null;
 }
 
 // single-bevel groove prep on a T (PJP / CJP bevel, W-23): the clicked root edge has one face lying on the mate and the
@@ -1362,6 +1405,38 @@ function blockedRanges(ch, ctx, leg, mating) {
     const sA = S[i].s, sB = S[j].s;
     const x0 = i === 0 ? 0 : edge(S[i - 1].s, sA, false), x1 = j === k - 1 ? L : edge(sB, S[j + 1].s, true);
     out.push([x0, x1]); i = j;
+  }
+  return out;
+}
+
+// stretches where the edge lies inside another part (a copy mirrored about the wrong plane, a member pushed through): the face
+// the bead would sit on is covered by that part from the root up to a leg, so nothing can be welded there
+function buriedRanges(ch, ctx, leg, maxD) {
+  if (!ctx.insideParts || !ctx.nearestNormal) return [];
+  const L = ch.length, k = Math.min(1000, Math.max(8, Math.ceil(L / Math.max(1, leg / 2)))), out = [];
+  const flags = [];
+  for (let i = 0; i < k; i++) {
+    const s = (L * (i + 0.5)) / k, sm = sampleAt(ch, s), own = partOf(ch, sm.seg);
+    const bis = sm.nl.clone().add(sm.nr);
+    const h = bis.lengthSq() > 1e-6 ? ctx.nearestNormal(sm.p.clone().addScaledVector(bis.normalize(), 0.2), own, maxD) : null;
+    const mate = h ? h.part : -1;
+    // covered by a THIRD part (not the welded part, not its mate: an acute corner puts these points inside the mate)
+    const third = (q) => ctx.insideParts(q).some((pi) => pi !== own && pi !== mate && pi >= 0);
+    flags.push([[sm.nr, sm.nl], [sm.nl, sm.nr]].some(([nF, nO]) => {
+      const u = nO.clone().addScaledVector(nF, -nO.dot(nF));
+      if (u.lengthSq() < 1e-4) return false;
+      u.normalize().negate();
+      return [0.3, 0.6].every((t) => third(sm.p.clone().addScaledVector(u, t * leg).addScaledVector(nF, 0.3)));
+    }));
+  }
+  // mostly buried: the rest is the tip where the covering part runs out (gusset point), not a weld
+  if (flags.filter(Boolean).length > 0.8 * k) return [[0, L]];
+  for (let i = 0; i < k; i++) {
+    if (!flags[i]) continue;
+    let j = i; while (j + 1 < k && flags[j + 1]) j++;
+    const r = [i === 0 ? 0 : (L * i) / k, j === k - 1 ? L : (L * (j + 1)) / k];
+    if (r[1] - r[0] >= leg) out.push(r);
+    i = j;
   }
   return out;
 }
@@ -1520,8 +1595,14 @@ function dedupSeams(paths, reach) {
     return hit >= 0.8 * (n + 1);
   };
   // which way the seam's faces look (a cap on top and a back weld underneath are two welds)
-  const look = (c) => { const sm = sampleAt(c, c.length / 2); return sm.nl.clone().add(sm.nr).normalize(); };
-  for (const c of paths) if (!out.some((o) => look(o).dot(look(c)) > 0.5 && near(o, c) && near(c, o))) out.push(c);
+  const lk = (sm) => sm.nl.clone().add(sm.nr).normalize();
+  const look = (o, c) => {
+    const sc = sampleAt(c, c.length / 2); let best = null, bd = Infinity;
+    for (let k = 0; k <= 40; k++) { const so = sampleAt(o, Math.min(o.length - 1e-6, (o.length * k) / 40)), d = so.p.distanceTo(sc.p); if (d < bd) { bd = d; best = so; } }
+    return lk(best).dot(lk(sc));
+  };
+  // a mitre seam: the two loops' faces look ~90 deg apart (outer face + mitre face each); a back weld looks the opposite way
+  for (const c of paths) if (!out.some((o) => look(o, c) > (o.closed && c.closed ? -0.3 : 0.5) && near(o, c) && near(c, o))) out.push(c);
   return out;
 }
 
@@ -1548,6 +1629,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
   let paths = type !== 'plug' && weld.link === false ? chainsIn : mergeChains(chainsIn);
   if (type === 'groove' && paths.length > 1) paths = dedupSeams(paths, Math.max(p.width || 10, 4) + 2);
 
+  let stitchIdx = 0;
   for (const chain0 of paths) {
     // flare weld (pipe / round bar / bend radius against another face): the curved faces are replaced by chord planes
     // to the toes; Flip puts the bead on the other side of the contact line
@@ -1656,6 +1738,11 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
       }
     }
     let { intervals, s0, s1 } = computeIntervals(type, p, L, refA, refB);
+    if (p.stagger && !p.angular && (type === 'stitch' || (type === 'groove' && p.stitch)) && !ch.closed && stitchIdx++ % 2 === 1 && intervals.length > 1) {
+      // staggered intermittent (AWS: other side offset half a pitch): every second path's stitches sit between the first's
+      const half = (intervals[1][0] - intervals[0][0]) / 2;
+      intervals = intervals.map(([a, b]) => [a + half, b + half]).filter(([, b]) => b <= s1 + 1e-6);
+    }
     if (p.angular && (type === 'stitch' || (type === 'groove' && p.stitch))) {
       // spacing / start given in degrees around a round feature
       const k = lenPerDeg(ch);
@@ -1691,6 +1778,8 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
     if (!grooveLike && type !== 'plug' && !chain.virtual && !chain0.flare && ctx.isInside && intervals.length) {
       // a part sitting across the joint (stiffener with a square corner, no snipe; overlapping wall): the weld stops at its faces
       const bl = blockedRanges(ch, ctx, maxLegAll, mating);
+      const bu = flip ? [] : buriedRanges(ch, ctx, maxLegAll, maxD); // Flip: the user chose the other face on purpose
+      if (bu.length) { stats.buried = (stats.buried || 0) + bu.length; bl.push(...bu); }
       const th = midThin || [];
       if (th.length) { stats.sliver = (stats.sliver || 0) + th.length; bl.push(...th); }
       if (bl.length) {
@@ -1700,9 +1789,9 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
           for (const [x, y] of bl) cur = cur.flatMap(([u, v]) => (y <= u || x >= v ? [[u, v]] : [[u, x], [y, v]]).filter(([m, n]) => n - m > 0.5));
           out.push(...cur);
         }
-        if (out.length !== intervals.length || out.some(([u, v], i) => !intervals[i] || Math.abs(u - intervals[i][0]) + Math.abs(v - intervals[i][1]) > 1e-3)) stats.crossed = (stats.crossed || 0) + bl.length - th.length;
+        if (out.length !== intervals.length || out.some(([u, v], i) => !intervals[i] || Math.abs(u - intervals[i][0]) + Math.abs(v - intervals[i][1]) > 1e-3)) stats.crossed = (stats.crossed || 0) + bl.length - th.length - bu.length;
         intervals = out;
-        if (!intervals.length) { errors.push('Another part sits across this whole joint – nothing to weld here'); continue; }
+        if (!intervals.length) { errors.push(bu.length ? 'This edge is buried inside another part (overlapping bodies) – nothing to weld here' : 'Another part sits across this whole joint – nothing to weld here'); continue; }
       }
       if (ctx.castRay && !stats.access) { const ac = torchAccess(ch, ctx, maxLegAll, mating); if (ac) stats.access = ac; }
     }
@@ -1761,7 +1850,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
       // wrong weld type for the joint: a fillet on a flush butt/mitre seam, or a groove cap on a T/fillet joint
       const jk = type === 'tack' ? jk0 : jointKind(chain, ctx, maxD);
       if (jk && !grooveLike && jk.butt >= 0.35) errors.push('This looks like a butt joint (parts end to end, flush) – a Groove weld fits it; a fillet has no corner to sit in');
-      if (jk && type === 'groove' && !bev && jk.butt < 0.1 && jk.mated > 0.6) errors.push('This looks like a T / fillet joint (one part against the face of the other) – use a Fillet weld; a groove cap does not fit it');
+      if (jk && type === 'groove' && !bev && jk.butt + jk.hilo < 0.1 && jk.mated > 0.6) errors.push('This looks like a T / fillet joint (one part against the face of the other) – use a Fillet weld; a groove cap does not fit it');
     }
     if (grooveLike && ctx.isInside && (flip || weld.reverse)) {
       // never put a cap on a face that is buried against another part
@@ -1785,6 +1874,14 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
       gs.sort((x, y) => x - y);
       const g = gs.length ? gs[gs.length >> 1] : 0;
       if (g > 0.2 && g < 1.5 * gW) { gOff = g / 2; stats.opening = g; }
+    }
+    // the groove fills the opening below the cap (V / bevel / J prep, root opening), not only a cap on top (W-15, W-20)
+    let gProf = null;
+    if (gOff > 0 && ctx.castRay && ctx.isInside) {
+      const sm = sampleAt(ch, ch.length * 0.5), f = segFrame(ch, sm.seg, mating);
+      gProf = grooveProfile(sm.p, f, gOff, gW, ctx);
+      if (gProf && gProf.depth < 1) gProf = null;
+      if (gProf) stats.fillDepth = gProf.depth;
     }
     for (const [a, b] of intervals) {
       const fullLoop = fullLoop0 && a < 1e-6 && b > L - 1e-6;
@@ -1858,7 +1955,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
         const ringAt = (s) => {
           const P = f.p0.clone().addScaledVector(f.t, s - ch.cum[i]);
           const phase = ((s - a) / ripPeriod) * Math.PI * 2;
-          return grooveLike ? grooveRing(P, f, gW, gH, ripAmp, phase, gOff) : filletRing(P, f, nB, legA, legB, fl ? 0.35 * (p.convex ?? 0.15) : (p.convex ?? 0.15), ripAmp, phase, chk);
+          return grooveLike ? grooveRing(P, f, gW, gH, ripAmp, phase, gOff, type === 'groove' ? gProf : null) : filletRing(P, f, nB, legA, legB, fl ? 0.35 * (p.convex ?? 0.15) : (p.convex ?? 0.15), ripAmp, phase, chk);
         };
         const sv = [lo];
         if (maxStep) { const k = Math.ceil((hi - lo) / maxStep); for (let m = 1; m < k; m++) sv.push(lo + ((hi - lo) * m) / k); }
@@ -1941,9 +2038,9 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
         if (fullLoop && runs.length === 1 && !wrapBroken) mb.strip([run[run.length - 1].ring, run[0].ring]);
         else { mb.fan(run[0].root, run[0].ring); mb.fan(run[run.length - 1].root, run[run.length - 1].ring); }
         { // always a closed body (root faces too): a root gap shows the underside
-          const last = N_SEG;
-          if (grooveLike) mb.strip(run.map((r) => [r.ring[last], r.root, r.ring[0]]));
-          else { mb.strip(run.map((r) => [r.ring[0], r.root])); mb.strip(run.map((r) => [r.root, r.ring[last]])); }
+          const rr = fullLoop && runs.length === 1 && !wrapBroken ? [...run, run[0]] : run; // a full loop closes its root faces too
+          if (grooveLike) mb.strip(rr.map((r) => [r.ring[r.ring.length - 1], r.root, r.ring[0]]));
+          else { mb.strip(rr.map((r) => [r.ring[0], r.root])); mb.strip(rr.map((r) => [r.root, r.ring[r.ring.length - 1]])); }
         }
       }
       stats.count++; stats.totalLen += b - a;

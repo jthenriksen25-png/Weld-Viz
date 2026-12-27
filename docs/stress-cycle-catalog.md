@@ -101,6 +101,10 @@ or multibody model exports them to STEP.
 | F-55 | Holes and corner radii as coarse polylines (DXF import) | Laser profile drawn in or imported from a DXF with polyline arcs: holes are 12-24-gons, corner radii a few straight segments; every facet its own edge | Lap plate with 24-gon / 12-gon plug holes, 8-segment slot ends, R20 corners as 6 segments |
 | F-56 | Planar and cylindrical faces written as B-spline surfaces | Some translators (and STEP from non-CAD tools) write every face as a NURBS surface: no plane/cylinder types | Whole weldment converted with BRepBuilderAPI_NurbsConvert; weld, Flat-face end, Between 2 faces on it |
 | F-57 | Weld edge drawn as nearly collinear sketch lines | Sketch lines a fraction of a degree apart (sloppy sketch, imported points) plus a tiny leftover segment: one straight-looking edge arrives as 3+ edges with a kink | Rib bottom 99.96 + 0.04 + 100 mm with a 0.3 deg kink; lap edge zig-zag 0.2 deg |
+| F-58 | One part exported as several touching solids (split body / multibody sheet metal) | "Split" feature, cut-list items or a multibody sheet-metal part exported body by body: one plate or angle arrives as 2-3 solids touching face to face; its weld edges and mates are cut at the split | Base plate and lap bar split at mid length; 10ga angle split at the bend tangent lines into foot / bend / wall |
+| F-59 | Copy mirrored about the wrong plane | Mirror feature about a face instead of the mid-plane: the copy overlaps the original by half its thickness; some of its edges lie inside the other part | Two 10 mm gussets overlapping by 5 mm; weld the outer edges, refuse the buried ones |
+| F-60 | Weldment members left untrimmed | Structural-member end condition "none" / trim skipped: members run into or through each other; the joint only exists as a body/body intersection | 1-1/4in HSS running 37 mm into a 2in HSS side, pipe post 20 mm into its top |
+| F-61 | High-low (hi-lo) at a butt joint | Plates of different nominal thickness / misaligned in the model: the plate surfaces at a butt are offset 1-3 mm | Single-V 1/2in plates offset 1.5 mm; cap and back weld |
 
 ---
 
@@ -176,6 +180,7 @@ AISC detailing guides (weld access holes, copes), shop practice.
 | W-49 | Fillet running across a butt seam in the mating part | rib or stiffener welded over a base made of two plates with a 1-2 mm seam; one continuous bead bridging the seam |
 | W-50 | Plug weld in a countersunk hole (countersink angle in the plug symbol) | fill follows the countersink cone; partial fill narrower than the top edge |
 | W-51 | Open-ended slot / notch at a plate edge (notch weld) | no closed loop; app refuses the plug with a clear message, the notch sides weld as a fillet |
+| W-52 | Knife plate / slotted tube end connection (plate through a slot in a pipe or HSS, 4 fillets along the slot) | slot often overcut past the plate; the weld stops where the plate ends |
 
 ---
 
@@ -184,15 +189,15 @@ AISC detailing guides (weld access holes, copes), shop practice.
 Which test parts already exercise each item. `x` = covered and in the harness (`test/oem-weld/cases.mjs`), `p` = partial.
 **Update this table at the end of every stress cycle** (add the new part numbers, add new IDs you invented).
 
-Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/oem/cycle-2026-12-19/` (cycle 2). c3-25..34 = `testdata/oem/cycle-2026-12-21/` (cycle 3). c4-35..44 = `testdata/oem/cycle-2026-12-23/` (cycle 4). c5-45..54 = `testdata/oem/cycle-2026-12-25/` (cycle 5). Demo = built-in demo model. FT = `testdata/Failure Test.STEP` replica.
+Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/oem/cycle-2026-12-19/` (cycle 2). c3-25..34 = `testdata/oem/cycle-2026-12-21/` (cycle 3). c4-35..44 = `testdata/oem/cycle-2026-12-23/` (cycle 4). c5-45..54 = `testdata/oem/cycle-2026-12-25/` (cycle 5). c6-55..64 = `testdata/oem/cycle-2026-12-27/` (cycle 6). Demo = built-in demo model. FT = `testdata/Failure Test.STEP` replica.
 
 ### Flaws
 | ID | Covered by | Status |
 |---|---|---|
 | F-01 | 01 (2/3 mm), 07 (mitre 2 mm), 08 (flat bars 2 mm), 13 (divider 1.5 mm), 11 (flange ID 1.5 mm), 03 (disc 0.5 mm) | x |
-| F-02 | 08 (rib 0.5-3.5 mm taper) | x |
+| F-02 | 08 (rib 0.5-3.5 mm taper), c6-63d/e (0 -> 2.4 mm), c6-60 (springback 1 -> 4.3 mm) | x |
 | F-03 | c2-20 (gusset sunk 0.5 / 1 mm) | x |
-| F-04 | c2-22 (tab 1 mm off in slot) | x |
+| F-04 | c2-22 (tab 1 mm off in slot), c6-56 (knife plate turned 0.3 deg in a pipe slot: 0.5-1.5 mm) | x |
 | F-05 | c2-19 (lap bowed 1.5 mm) | x |
 | F-06 | c2-19 (0.3 mm dross gap) | x |
 | F-07 | 09 (0.5 mm tab clearance), c2-22 (0 and 2 mm) | x |
@@ -200,10 +205,10 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | F-09 | 01 raised gusset (3 mm), c2-21 (8 mm: clear error) | x |
 | F-10 | c3-25 (R9.42 in R4.55: 2 mm crescent) | x |
 | F-11 | c2-15 (R0 angle) | x |
-| F-12 | c2-15 (91.5 deg leg) | x |
+| F-12 | c2-15 (91.5 deg leg), c6-60 (both walls of an open corner sprung 1.25 deg) | x |
 | F-13 | c4-43 (flange with no relief, 1 mm bulge; flare to the bend end) | x |
 | F-14 | c3-30 (walls overlap 1T at the corner) | x |
-| F-15 | 13 | x (still failing, 13d/13e) |
+| F-15 | 13, c6-60 (open corner with a growing gap: fillet, Between 2 faces, corner groove, tacks) | x (13d still failing) |
 | F-16 | c3-31 (oval 14 x 16.5 within 2T of the bend, plug) | x |
 | F-17 | c4-43f/g (8 mm flanges on 10ga, 1.2 mm flat) | x |
 | F-18 | c3-29 (open hem as the weld joint, flare) | x |
@@ -211,7 +216,7 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | F-20 | c2-16 (2 deg kerf, 1in plate) | x |
 | F-21 | c2-16 (R1.5 pierce nick) | x |
 | F-22 | c2-17 (10-segment arc wall) | x |
-| F-23 | c3-27 (HSS and pipe cut at 88.5 deg) | x |
+| F-23 | c3-27 (HSS and pipe cut at 88.5 deg), c6-62 (mitre cut at 44 deg: 0 -> 1.25 mm wedge) | x |
 | F-24 | c2-18 (coped for 4in, on 5in) | x |
 | F-25 | c2-18 (cope 5 deg off) | x |
 | F-26 | c4-37c (0.05 mm web under a mouse hole), c5-46 (snipe cut 0.05 mm short: tongue along the joint) | x (weld stops at the sliver, V2.4.1) |
@@ -231,7 +236,7 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | F-41 | c3-32c/d (split line at mid length) | x |
 | F-42 | c3-32e/f (0.4 mm nubs) | x |
 | F-43 | c4-35a (hem 0.1 mm into its wall, one solid); JT's SJ35896 | x |
-| F-44 | c4-35b/c (hem flush, coincident faces, straight edge); c5-45a/b (S-edge doubler as a 2nd lump of the body); JT's SJ35896 S-edge | x (one connected body with a curved edge only on SJ35896) |
+| F-44 | c4-35b/c (hem flush, coincident faces, straight edge); c5-45a/b (S-edge doubler as a 2nd lump of the body); c6-59 (hem with an S edge on ONE connected body); JT's SJ35896 S-edge | x |
 | F-45 | c4-36c (4 closed corners, 3 mm V); JT's SJ35896 | x |
 | F-46 | c4-36d/e (relief hole through both bends + V, two pieces clicked); SJ35896 | x |
 | F-47 | c4-37a/b/e (0.2 mm strip face 0.05 proud, 0.1 mm step) | x |
@@ -245,6 +250,10 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | F-55 | c5-48 (polygon plug holes, polyline slot, 6-segment corners; tangent run round them) | x |
 | F-56 | c5-49 (all B-spline faces: fillets, Flat-face end, Between 2 faces incl. flare) | x |
 | F-57 | c5-50 (0.3 deg kink + 0.04 mm segment, 0.2 deg zig-zag; Tangent edges) | x |
+| F-58 | c6-57 (base + lap bar split in 2), c6-64 (angle split in 3 at the bend) | x |
+| F-59 | c6-58 (mirrored gusset overlapping 5 mm: buried edges refused, V2.5.0) | x |
+| F-60 | c6-55 (untrimmed HSS / pipe members: intersection loops, tacks, stitches) | x |
+| F-61 | c6-61 (1.5 mm high-low single-V: cap, back weld, both edges -> one cap) | x |
 
 ### Weld features
 | ID | Covered by | Status |
@@ -252,8 +261,8 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | W-01 | most parts | x |
 | W-02 | 01g/h, 06d | x |
 | W-03 | 01b, 02d, 06b, 08a, 09b | x |
-| W-04 | 01c, 01f, 02g | p (each side spaced on its own, alignment not checked) |
-| W-05 | - | uncovered (feature missing) |
+| W-04 | 01c, 01f, 02g, c6-57b (both sides, 3 + 3 opposite) | x |
+| W-05 | c6-57c (staggered 40 @ 100 both sides: 3 + 2, V2.5.0) | x |
 | W-06 | 02a, 04, 05, 07d, 11a, 12a | x |
 | W-07 | 02e (gusset end wrap), c2-14d (all around with end returns) | x |
 | W-08 | 05, 06, c2-14 (70/110 deg plate T, legs 6-10) | x |
@@ -261,16 +270,16 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | W-10 | c5-53c/d (concave, flat crown) | x |
 | W-11 | 01m, 08g | x |
 | W-12 | c2-19d (2 mm on 14ga lap), c2-24d (3 mm) | x |
-| W-13 | 01, 08, c5-53 (3 mm gap: bridged + AWS D1.1 note) | p (leg not increased automatically) |
+| W-13 | 01, 08, c5-53 (3 mm gap: bridged + AWS D1.1 note), c6-63d (tapered 0 -> 2.4 mm) | p (leg not increased automatically) |
 | W-14 | c3-26a/e (1/4in, 2 mm opening) | x |
-| W-15 | c3-26b/c (single-V 60 deg, cap only, no V fill shown) | p |
+| W-15 | c3-26b/c, c6-61a/c/d (single-V: groove fills the V + cap, V2.5.0) | x |
 | W-16, W-17 | c5-52a-c, g (double-V caps both sides, both seam edges -> one cap), c5-52d/f (single-J cap + back weld) | x |
 | W-18 | c3-26d (backing bar fillets) | x |
-| W-19, W-20 | c5-52e (PJP 45 deg bevel cap); W-19 not tested | p (W-20 cap only, no throat) |
+| W-19, W-20 | c5-52e, c6-61b (back gouge side over a high-low), c6-61e (PJP 47 deg bevel filled + cap) | x (W-20: bevel filled, no throat dimension) |
 | W-21 | 03b/c, 10b/d/f | x |
 | W-22 | 10e | x |
 | W-23 | c4-44e/f (45 deg x 10 bevel on a T: groove fills the bevel + crown) | p (no separate reinforcing fillet size) |
-| W-24 | 07a/c | x (cap ends still open) |
+| W-24 | 07a/c, c6-62 (mitre cut 1 deg off: loop cap, both loops -> one cap) | p (62b tacks on a mitre: inside-corner tack is a flat cap) |
 | W-25 | 13d/e, c5-47 (plate flush corner groove + tacks, half-open corner fillet) | p (13d still failing) |
 | W-26 | demo lap plate, c3-31a/b/e (incl. underside pick) | x |
 | W-27 | demo slot, c3-31c | x |
@@ -280,7 +289,7 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | W-32 | - | uncovered |
 | W-33 | 01e, 02c2, 04e, 05d, 08f, 12e | x |
 | W-34 | - | uncovered |
-| W-35 | - | uncovered |
+| W-35 | c6-63a-c (16 mm fillet on 1in T; single bead, no pass layering) | p |
 | W-36 | c4-44a-d (R20 access hole, splice welded through it) | x |
 | W-37 | 02 (snipe gussets), c5-45f/g (snipe clear of a bend), c5-46d | x |
 | W-38 | 02e, c5-46b (both sides + squared toe as one wrap) | x |
@@ -306,3 +315,4 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | 3 | 2026-12-21 | testdata/oem/cycle-2026-12-21 25-34 (10 parts, 50 cases) | F-10/14/16/18/23/27/28/30/31/32/37, W-14/15/18/31/45 (16 uncovered), W-26/27/42/25 partial | F-41 split line on the weld face, F-42 laser micro-joint nubs, W-48 flush tube end cap corner weld |
 | 4 | 2026-12-23 | testdata/oem/cycle-2026-12-23 35-44 (10 parts, 55 cases; 9 with CAD defects) | F-13/17/26/35/47/50/51/52, W-23/36/39 (11 uncovered), F-43/44/45/46/48/49 partial | F-53 blind through-cut skin, F-54 reversed solid, W-49 fillet across a seam in the mate |
 | 5 | 2026-12-25 | testdata/oem/cycle-2026-12-25 45-54 (10 parts, 62 cases; 7 with CAD defects) | F-19/26/44, W-10/13/16/17/20/25/37/38 (11 uncovered/partial), F-02/F-03 harder (gap turning into interference), F-06 | F-55 DXF polyline holes, F-56 B-spline faces, F-57 near-collinear sketch lines, W-50 countersunk plug, W-51 open notch |
+| 6 | 2026-12-27 | testdata/oem/cycle-2026-12-27 55-64 (10 parts, 54 cases; 8 with CAD / fit-up defects) | W-04/05/13/15/19/20/24/35, F-15/44 (10 uncovered/partial), F-02/04/12/23 harder | F-58 split-body export, F-59 copy mirrored about the wrong plane, F-60 untrimmed weldment members, F-61 high-low, W-52 knife plate in a slotted pipe |

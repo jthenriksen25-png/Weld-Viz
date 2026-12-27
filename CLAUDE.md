@@ -337,6 +337,21 @@ Issue log "Stress cycle 5". New IDs F-55..F-57, W-50, W-51.
 - Info line: root gap over 1/16in adds "AWS D1.1 increases the fillet leg by the gap" (leg unchanged).
 - Still open: 13d; W-23 reinforcing size; 54b inner csk edge fills only the plain hole.
 
+## V2.5.0 – stress cycle 6: staggered stitches, groove fills the V, buried edges (10 new parts, harness 357/359)
+Parts `testdata/oem/cycle-2026-12-27/` (55-64, 8 with CAD / fit-up defects: untrimmed weldment members, split-body exports (base, lap bar,
+angle split at the bend), copy mirrored about the wrong plane, hem with an S edge on one connected body, sprung-back open corner,
+high-low single-V, mitre cut 1 deg off, knife plate turned in a pipe slot; plus 16 mm multi-pass fillet + tapered gap). Cases
+`test/oem-weld/cases-c6.mjs` (new check `exp.zmin`). 39/54 before (7 harness selector slips), 53/54 after. Issue log "Stress cycle 6".
+New IDs F-58..F-61, W-52.
+- **Staggered intermittent** (W-05, new stitch option `stagger`): every second path's stitches move half a pitch; ones that no longer fit drop.
+- **Groove fills the opening** (`grooveProfile` + `grooveRing`): V / bevel / J prep and root opening are filled under the cap (walk down the
+  middle between the walls until it closes, meets metal, opens under the plates or widens). Info "filled X deep".
+- **Edge buried in another part** (`buriedRanges`, `ctx.insideParts` / `makeTester.insideObjs`): stretches covered by a THIRD part (not the
+  welded part or its mate) are skipped; mostly buried = refusal. Off with Flip.
+- **High-low butt**: `jointKind` returns `hilo`; no false "T / fillet joint" warning on a groove over a 1-3.5 mm high-low.
+- Full-loop ring beads close their root faces round the loop (mitre cap had open edges); `dedupSeams` handles two mitre loops (one cap).
+- Still open: 13d; 62b tacks round a mitre (inside-corner tack is a flat cap, needs a per-tack joint type); W-23 reinforcing size.
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -400,4 +415,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.4.1. Older versions are not kept; use git history.
+**Current version:** V2.5.0. Older versions are not kept; use git history.

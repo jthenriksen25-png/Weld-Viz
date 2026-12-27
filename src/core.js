@@ -1218,7 +1218,7 @@ function snapPartPt(pt, pi) {
   const r = p.mesh.geometry.boundsTree.closestPointToPoint(pt, _tgt);
   return r ? r.point.clone() : null;
 }
-export const weldCtx = (closed = false) => ({ slice: slicePart, snap: snapToMetal, snapPart: snapPartPt, sNormal: faceNormalNear, isInside: tester.isInside, castRay: tester.castRay, nearestNormal, sDist: (q, pi) => surfDist(q, pi, -1), bDist: (q, pi) => surfDist(q, null, pi), diag: S.diag, closed, dimOffset: Math.max(6, S.diag * 0.02) });
+export const weldCtx = (closed = false) => ({ slice: slicePart, snap: snapToMetal, snapPart: snapPartPt, sNormal: faceNormalNear, isInside: tester.isInside, insideParts: (q) => tester.insideObjs(q).map((o) => S.parts.findIndex((p) => p.mesh === o)), castRay: tester.castRay, nearestNormal, sDist: (q, pi) => surfDist(q, pi, -1), bDist: (q, pi) => surfDist(q, null, pi), diag: S.diag, closed, dimOffset: Math.max(6, S.diag * 0.02) });
 
 export function disposeWeldObjects(w) {
   if (w.mesh) { weldGroup.remove(w.mesh); w.mesh.geometry.dispose(); w.mesh.material.dispose(); w.mesh = null; }
