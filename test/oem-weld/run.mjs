@@ -6,7 +6,8 @@ import { CASES as C2 } from './cases-c2.mjs';
 import { CASES as C3 } from './cases-c3.mjs';
 import { CASES as C4 } from './cases-c4.mjs';
 import { CASES as C5 } from './cases-c5.mjs';
-const CASES = [...C1, ...C2, ...C3, ...C4, ...C5];
+import { CASES as C6 } from './cases-c6.mjs';
+const CASES = [...C1, ...C2, ...C3, ...C4, ...C5, ...C6];
 const OUT = process.env.OUT || '/tmp/oem/'; fs.mkdirSync(OUT, { recursive: true });
 const only = process.argv.slice(2);
 const dirs = ['testdata/oem', ...fs.readdirSync('testdata/oem').filter((d) => d.startsWith('cycle-')).map((d) => 'testdata/oem/' + d)];
@@ -53,6 +54,7 @@ for (const cs of CASES) {
       if (e.gap && !(r.gap >= e.gap)) fails.push(`no root gap note (gap ${r.gap || 0}, expected >= ${e.gap})`);
       if (e.thin && !r.thin) fails.push('no over-welded thin stock note');
       if (e.mid && r.bb) { const [ax, v, tol] = e.mid, m = (r.bb[0][ax] + r.bb[1][ax]) / 2; if (Math.abs(m - v) > tol) fails.push(`bead centre ${'xyz'[ax]}=${m.toFixed(2)}, expected ${v} +-${tol}`); }
+      if (e.zmin != null && r.bb && r.bb[0][2] > e.zmin) fails.push(`bead bottom z=${r.bb[0][2].toFixed(2)}, expected to reach z<=${e.zmin} (fill)`);
       if (e.access !== undefined && (r.access || false) !== e.access) fails.push(`torch access note ${JSON.stringify(r.access || false)}, expected ${JSON.stringify(e.access)}`);
       const el = e.len === 'keys' ? keyLen : e.len; if (el != null && r.len != null && Math.abs(r.len - el) > (e.lenTol || 0.03) * el + 0.5) fails.push(`length ${r.len}, expected ${el.toFixed(1)}`);
     }
