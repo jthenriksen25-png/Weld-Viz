@@ -534,6 +534,98 @@ function markConcaveEdges(chains, part) {
   }
 }
 
+// An edge of ONE body that stands a small gap off another face of the same body (sheet-metal part whose flange comes down to
+// within a mm or two of its own base, modelled as one solid): one face of the edge looks straight across the gap at a face
+// facing back. Nothing else is there to weld to, so the edge becomes a weld line like Between 2 faces: the root moves across
+// the gap onto that face (along the open face's plane), the open face carries one leg, the face across is the mate.
+const SELF_GAP = 3;
+function markSelfGapEdges(chains, part) {
+  const mesh = part.mesh;
+  if (!mesh) return;
+  const rc = new THREE.Raycaster(), saved = mesh.material.side;
+  const P = new THREE.Vector3(), Q = new THREE.Vector3(), t = new THREE.Vector3(), d = new THREE.Vector3();
+  const nrm = (a, i) => new THREE.Vector3(a[3 * i], a[3 * i + 1], a[3 * i + 2]);
+  // first hit of the own body from p along dir within reach: { d, n } (n = hit face normal, world)
+  const cast = (p, dir, far) => {
+    rc.set(p, dir); rc.near = 0; rc.far = far;
+    const h = rc.intersectObject(mesh, false).find((x) => x.face && x.distance > 0.02);
+    return h ? { d: h.distance, n: h.face.normal.clone().transformDirection(mesh.matrixWorld) } : null;
+  };
+  mesh.updateMatrixWorld();
+  mesh.material.side = THREE.DoubleSide;
+  try {
+    for (const ch of chains) {
+      if (ch.virtual || ch.closed || ch.length < 1) continue;
+      const k = Math.min(ch.segN, 7), vote = { L: 0, R: 0 };
+      let ok = 0;
+      for (let j = 0; j < k; j++) {
+        const i = Math.floor(((j + 0.5) / k) * ch.segN), i1 = (i + 1) % ch.n;
+        P.set(ch.pts[3 * i], ch.pts[3 * i + 1], ch.pts[3 * i + 2]); Q.set(ch.pts[3 * i1], ch.pts[3 * i1 + 1], ch.pts[3 * i1 + 2]);
+        t.subVectors(Q, P); if (t.lengthSq() < 1e-12) continue; t.normalize(); P.add(Q).multiplyScalar(0.5);
+        const nl = nrm(ch.nL, i), nr = nrm(ch.nR, i);
+        if (Math.abs(nl.dot(nr)) > 0.95) continue;
+        ok++;
+        for (const [m, n, o] of [['L', nl, nr], ['R', nr, nl]]) {
+          // face m looks across a gap at a face of the same body facing back; the other face stays open
+          const h = cast(P.clone().addScaledVector(n, 0.02).addScaledVector(o, -0.02), n, SELF_GAP);
+          if (!h || h.n.dot(n) > -0.9) continue;
+          if (cast(P.clone().addScaledVector(o, 0.02).addScaledVector(n, -0.02), o, SELF_GAP)) continue;
+          vote[m]++;
+        }
+      }
+      if (!ok) continue;
+      const m = vote.L >= 0.7 * ok && vote.L > vote.R ? 'L' : vote.R >= 0.7 * ok && vote.R > vote.L ? 'R' : null;
+      if (!m) continue;
+      const B = m === 'L' ? ch.nL : ch.nR, A = m === 'L' ? ch.nR : ch.nL;
+      // move the root across the gap onto the face it looks at, along the open face's plane, sampled along the edge; the weld
+      // line is the longest stretch with that face across the gap (the edge may run on past the end of the face below)
+      const smp = [];
+      for (let i = 0; i < ch.segN; i++) {
+        const i1 = (i + 1) % ch.n, L = Math.hypot(ch.pts[3 * i1] - ch.pts[3 * i], ch.pts[3 * i1 + 1] - ch.pts[3 * i + 1], ch.pts[3 * i1 + 2] - ch.pts[3 * i + 2]);
+        const k = Math.max(1, Math.ceil(L / 0.5)), last = i === ch.segN - 1;
+        for (let j = 0; j <= (last ? k : k - 1); j++) {
+          const u = j / k, uc = Math.min(Math.max(u, 0.1 / L), 1 - 0.1 / L); // cast from a hair in from the vertices
+          const at = (w) => new THREE.Vector3().set(ch.pts[3 * i], ch.pts[3 * i + 1], ch.pts[3 * i + 2]).lerp(Q.set(ch.pts[3 * i1], ch.pts[3 * i1 + 1], ch.pts[3 * i1 + 2]), w);
+          smp.push({ p: at(u), c: at(L > 0.2 ? uc : 0.5), seg: i });
+        }
+      }
+      for (const sm of smp) {
+        const nb = nrm(B, sm.seg), na = nrm(A, sm.seg);
+        const C = sm.c.addScaledVector(nb, 0.02).addScaledVector(na, -0.02);
+        const h = cast(C, nb, SELF_GAP);
+        if (!h || h.n.dot(nb) > -0.9) continue;
+        d.copy(h.n).negate().addScaledVector(na, h.n.dot(na)); // toward the mate, in the open face's plane
+        if (d.lengthSq() < 1e-6) d.copy(nb); d.normalize();
+        const h2 = cast(C, d, SELF_GAP * 1.5), use2 = h2 && h2.n.dot(d) < -0.85;
+        sm.q = sm.p.clone().addScaledVector(use2 ? d : nb, (use2 ? h2.d : h.d) + 0.02);
+        sm.n = (use2 ? h2 : h).n;
+      }
+      let run = null;
+      for (let j = 0; j < smp.length;) {
+        if (!smp[j].q) { j++; continue; }
+        let k = j; while (k + 1 < smp.length && smp[k + 1].q) k++;
+        if (!run || k - j > run[1] - run[0]) run = [j, k];
+        j = k + 1;
+      }
+      if (!run) continue;
+      const keep = smp.slice(run[0], run[1] + 1).filter((sm, j, a) => j === 0 || j === a.length - 1 || sm.seg !== a[j + 1].seg || sm.seg !== a[j - 1].seg);
+      let runLen = 0; for (let j = 1; j < keep.length; j++) runLen += keep[j].q.distanceTo(keep[j - 1].q);
+      if (keep.length < 2 || runLen < Math.max(1, 0.4 * ch.length)) continue;
+      const n = keep.length, pts = new Float32Array(3 * n), nA2 = new Float32Array(3 * (n - 1)), nB2 = new Float32Array(3 * (n - 1));
+      keep.forEach((sm, j) => pts.set([sm.q.x, sm.q.y, sm.q.z], 3 * j));
+      for (let j = 0; j < n - 1; j++) {
+        const sg = keep[j].seg, mn = keep[j].n;
+        nA2.set([A[3 * sg], A[3 * sg + 1], A[3 * sg + 2]], 3 * j); nB2.set([-mn.x, -mn.y, -mn.z], 3 * j);
+      }
+      ch.gapPts = ch.pts; ch.pts = pts; ch.n = n; ch.segN = n - 1;
+      if (m === 'L') { ch.nL = nB2; ch.nR = nA2; } else { ch.nR = nB2; ch.nL = nA2; }
+      ch.virtual = true; ch.selfGap = true; ch.mate = m;
+      ch.air = [nA2[0] - nB2[0], nA2[1] - nB2[1], nA2[2] - nB2[2]];
+      finalizeChain(ch);
+    }
+  } finally { mesh.material.side = saved; }
+}
+
 export async function detectEdges() {
   S.chainsByKey.clear();
   for (const [k, c] of S.virtual) S.chainsByKey.set(k, c);
@@ -557,6 +649,7 @@ export async function detectEdges() {
   } catch (err) { console.warn('intersection lines skipped', err); }
   try { split.forEach((chains, pi) => { markLapEdges(chains, S.parts[pi]); split[pi] = chains.filter((c) => !c.drop); }); } catch (err) { console.warn('overlap edges skipped', err); }
   try { split.forEach((chains, pi) => markConcaveEdges(chains, S.parts[pi])); } catch (err) { console.warn('concave edges skipped', err); }
+  try { split.forEach((chains, pi) => markSelfGapEdges(chains, S.parts[pi])); } catch (err) { console.warn('self-gap edges skipped', err); }
   let total = 0;
   split.forEach((chains, pi) => {
     const part = S.parts[pi];
