@@ -365,6 +365,21 @@ a weld line like Between 2 faces (`virtual`, `selfGap`, mate slot = -(face acros
 the open face's plane, sampled every 0.5 mm, keeping the longest stretch with the face below (the back wall end overhangs the plate
 edge). axe114627: both wall bottom edges weld (28.0 / 27.5 mm). OEM harness unchanged (357/359). Not yet verified by JT.
 
+## V2.6.0 – shared joint finder (old method kept as fallback)
+JT: "what makes these welds work sometimes and fail others in similar situations" -> the joint was found by separate rules per pick
+method and per CAD split (edge pick only looked at OTHER parts; one-solid gap/fused cases only via load-time detectors with tight
+thresholds). New `src/joint.js` `findJoint` (called from core `jointPass` before every `buildWeld`, fillet/stitch/tack): if the old
+mate test (`oldFindsMate`, same as buildWeld's "Nothing is welded" check) finds a part, the chain is built unchanged; else it looks
+across the edge at EVERY body incl. its own (rays, faces facing back within `reach` = max(3 mm, maxD, leg), max 8 mm) and builds a
+gap weld line like markSelfGapEdges (any body, 50% vote, facing-back dot -0.5), or an inside-corner line of one solid (concave, 50%).
+**Fallback**: if the joint finder's chains give no bead, the original chains are rebuilt the old way (note "built with the old method").
+Settings > Mouse & picking > "Joint finder" off = old method only (`S.settings.jointFinder`).
+**Reasons**: "Nothing is welded" now says why, measured (`explainFree`): free plate edge / nearest metal X mm away on part Y, more than
+the gap a weld can bridge / metal across at an angle. **Between 2 faces**: when the faces have no meeting line, `edgesAlongFaces` welds
+the edges of either face that run along the other face (within reach) and that the joint finder accepts.
+Checked by sweeping every open edge of JT's parts (fillet 3, finder on vs off, `/tmp/probe/sweep.mjs`-style): axe114627, akk76297 no change,
+SJ35896 6 more edges weld (1.4, 1.6-2.3 mm gaps to its own part), none lost. Not yet verified by JT.
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -428,4 +443,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.5.1. Older versions are not kept; use git history.
+**Current version:** V2.6.0. Older versions are not kept; use git history.

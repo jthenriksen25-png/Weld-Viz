@@ -32,7 +32,7 @@ export const S = {
   settings: {
     theme: 'weldpop',
     ...clone(THEMES.weldpop),
-    edges: true, outline: true, xrayPick: false, swMouse: true,
+    edges: true, outline: true, xrayPick: false, swMouse: true, jointFinder: true,
     edgeAngle: 30, importUp: 'Y', importUnits: 'mm', quality: 'normal', units: 'mm',
   },
 };
