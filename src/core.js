@@ -13,6 +13,7 @@ import { extractEdges, splitAtForeignNodes, buildWeld, makeTester, defaultParams
 import { S, THEMES, hooks, clone, weldColor } from './state.js';
 import { faceFaceChain, sameCylinderFaces } from './facepair.js';
 import { intersectionChains } from './intersect.js';
+import { findJoint, makeCaster, explainFree } from './joint.js';
 import { finalizeChain, mergeChains, getReversed, projectToPath, solvePlaneS, solvePlaneExt, sampleAt as sampleAtPublic } from './engine.js';
 import { DimLayer } from './dims.js';
 import { units, fmt, fmtNum, isInch, sleep, download } from './util.js';
@@ -975,12 +976,57 @@ function onFacePick(e) {
   }
   if (fp.step === 1) { fp.step = 2; fp.a = { part: pi, tris, point: hf.point.toArray() }; showFaceHi(tris); hooks.hint(); return; }
   const r = faceFaceChain(fp.a.tris, tris, fp.a.part, { diag: S.diag, clickA: fp.a.point, clickB: hf.point.toArray() });
-  if (r.error) { notify(r.error, 'bad'); cancelFacePick(); hooks.renderEditor(); hooks.hint(); return; }
+  if (r.error) {
+    // same joint finder as an edge click: weld the edges of either face that run along the other face (across a gap too)
+    const keys = S.settings.jointFinder === false ? [] : edgesAlongFaces(w, fp.a, { part: pi, tris });
+    if (keys.length) {
+      for (const k of keys) if (!w.chainKeys.includes(k)) w.chainKeys.push(k);
+      notify(`Faces don't meet along one line – welded ${keys.length} edge(s) of one face that run along the other`, 'ok');
+      cancelFacePick(); scheduleRebuild(w); hooks.renderEdgeList(); updateSelectionVisuals(); hooks.renderEditor(); hooks.hint(); return;
+    }
+    notify(r.error, 'bad'); cancelFacePick(); hooks.renderEditor(); hooks.hint(); return;
+  }
   const key = addVirtualChain(r.chain);
   if (r.chain.butt && !w.chainKeys.length && w.type !== 'groove') setWeldType(w, 'groove'); // flat-to-flat seam = butt weld
   w.chainKeys.push(key);
   cancelFacePick();
   scheduleRebuild(w); hooks.renderEdgeList(); updateSelectionVisuals(); hooks.renderEditor(); hooks.hint();
+}
+
+// edges bordering face A that run along face B within the gap reach (or the other way round), for Between 2 faces when the
+// faces have no meeting line: an edge welds where the joint finder sees the other face across it
+function edgesAlongFaces(w, fa, fb) {
+  const env = jointEnv(w), tol = 0.05, out = [];
+  const T = new THREE.Triangle(), q = new THREE.Vector3(), P = new THREE.Vector3();
+  const boxOf = (tr) => { const b = new THREE.Box3(); for (let i = 0; i < tr.length; i += 3) b.expandByPoint(P.set(tr[i], tr[i + 1], tr[i + 2])); return b; };
+  const dist = (tr, p) => { let d = Infinity; for (let i = 0; i < tr.length; i += 9) { T.a.set(tr[i], tr[i + 1], tr[i + 2]); T.b.set(tr[i + 3], tr[i + 4], tr[i + 5]); T.c.set(tr[i + 6], tr[i + 7], tr[i + 8]); T.closestPointToPoint(p, q); d = Math.min(d, q.distanceTo(p)); if (d < 1e-4) break; } return d; };
+  const ctx = weldCtx();
+  for (const [own, other] of [[fa, fb], [fb, fa]]) {
+    const part = S.parts[own.part]; if (!part || !part.chains) continue;
+    const bx = boxOf(own.tris).expandByScalar(tol), bo = boxOf(other.tris).expandByScalar(env.reach + 0.5);
+    for (const ch of part.chains) {
+      if (ch.closed || ch.length < 1 || out.includes(ch.key)) continue;
+      const ns = 7; let on = 0, near = 0;
+      for (let j = 0; j < ns; j++) {
+        const s = ch.length * (j + 0.5) / ns; let i = 0; while (i < ch.segN - 1 && ch.cum[i + 1] < s) i++;
+        const u = (s - ch.cum[i]) / Math.max(1e-9, ch.cum[i + 1] - ch.cum[i]), i1 = (i + 1) % ch.n;
+        P.set(ch.pts[3 * i], ch.pts[3 * i + 1], ch.pts[3 * i + 2]).lerp(q.set(ch.pts[3 * i1], ch.pts[3 * i1 + 1], ch.pts[3 * i1 + 2]), u);
+        const p = P.clone();
+        if (!bx.containsPoint(p) || !bo.containsPoint(p)) break;
+        if (dist(own.tris, p) > tol) break;
+        on++;
+        if (dist(other.tris, p) <= env.reach) near++;
+      }
+      if (on < ns || near < 0.6 * ns) continue;
+      // the joint finder must find a joint here (another part against it, or metal across a gap)
+      const part0 = S.parts[ch.part];
+      env.isInsideOwn = part0 && part0.mesh ? (part0._tester || (part0._tester = makeTester(() => [part0.mesh]))).isInside : null;
+      const r = findJoint(ch, ctx, env);
+      if (r.kind === 'free') continue;
+      out.push(ch.key);
+    }
+  }
+  return out;
 }
 
 function onClick(e) {
@@ -1329,7 +1375,15 @@ export function rebuildWeld(w) {
   if (!chains.length) { w.stats = null; w.errors = []; w.rawDims = []; updateWeldDims(w); requestRender(); return; }
   let res;
   try {
-    res = buildWeld(w, chains, weldCtx());
+    // shared joint finder first (looks across the edge at every body, own part included); the old method stays as fallback
+    const jf = jointPass(w, chains);
+    res = buildWeld(w, jf.chains, weldCtx());
+    if (jf.changed) {
+      if (!res.geometry) { const old = buildWeld(w, chains, weldCtx()); if (old.geometry) { res = old; res.stats.note = 'joint finder gave no bead – built with the old method'; } }
+      else if (jf.notes.length && !res.stats.note) res.stats.note = jf.notes.join(', ');
+    }
+    if (jf.explain && res.errors.some((e) => e.startsWith('Nothing is welded'))) jf.explain();
+    if (jf.reasons.length) res.errors = res.errors.map((e) => (e.startsWith('Nothing is welded') ? `Nothing is welded to this edge: ${jf.reasons[0]} – pick an edge where two parts meet (or use ▱ Between 2 faces)` : e));
     // Flip on an edge with only one open side (the other is buried): keep the bead where it can go, swap the legs instead
     if (w.flip && !res.geometry && res.errors.includes('Weld too short to build')) {
       const p = w.params, t = { ...w, flip: false, sides: {}, params: p.equal ? p : { ...p, leg1: p.leg2, leg2: p.leg1 } };
@@ -1351,6 +1405,37 @@ export function rebuildWeld(w) {
   }
   updateWeldDims(w);
   requestRender();
+}
+
+// run the joint finder over the weld's chains: { chains, changed, notes, reasons }
+function jointEnv(w) {
+  const p = w.params, type = w.type;
+  const sizeRef = type === 'groove' ? p.width : type === 'plug' ? 10 : Math.max(p.leg1, p.equal ? p.leg1 : p.leg2);
+  const maxD = Math.max(2, type === 'groove' || type === 'plug' ? 0.4 * sizeRef : 0.8 * sizeRef);
+  const meshes = S.parts.map((q, pi) => ({ mesh: q.visible ? q.mesh : null, pi }));
+  return { maxD, reach: Math.min(8, Math.max(3, maxD, sizeRef)), caster: makeCaster(meshes), names: (pi) => (S.parts[pi] ? `“${S.parts[pi].name}”` : 'another part') };
+}
+function jointPass(w, chains) {
+  const out = { chains, changed: false, notes: [], reasons: [] };
+  if (w.type === 'plug' || w.type === 'groove') return out;
+  const ctx = weldCtx(), env = jointEnv(w);
+  if (S.settings.jointFinder === false) {
+    // old method only: still explain a free edge (only when the build says so)
+    out.explain = () => { try { env.caster.withDouble(() => { for (const ch of chains) if (!ch.virtual && !ch.flare && !ch.closed) out.reasons.push(explainFree(ch, env.caster, env.reach, env.names)); }); } catch (err) { console.warn(err); } };
+    return out;
+  }
+  out.chains = chains.map((ch) => {
+    try {
+      const part = S.parts[ch.part];
+      env.isInsideOwn = part && part.mesh ? (part._tester || (part._tester = makeTester(() => [part.mesh]))).isInside : null;
+      const r = findJoint(ch, ctx, env);
+      if (r.chain !== ch) { out.changed = true; if (r.note) out.notes.push(r.note); }
+      if (r.reason) out.reasons.push(r.reason);
+      return r.chain;
+    } catch (err) { console.warn('joint finder', err); return ch; }
+  });
+  out.notes = [...new Set(out.notes)];
+  return out;
 }
 
 export function dimText(kind, v) {

@@ -448,6 +448,7 @@ function renderAppearance() {
     h('details', {}, h('summary', { class: 'mut small' }, 'Mouse & picking'),
       h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: st.swMouse, onChange: (e) => { st.swMouse = e.target.checked; core.applyMouseMode(); renderHint(); } }), 'SolidWorks mouse (MMB rotate, Ctrl+MMB pan)'),
       h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: st.xrayPick, onChange: (e) => (st.xrayPick = e.target.checked) }), 'Pick hidden edges (through parts)'),
+      h('label', { class: 'row', title: 'Looks across each picked edge at every body (its own part too) for the joint: gaps, one-solid parts, fused weldments. Falls back to the old method when it gives no bead. Off = old method only.' }, h('input', { type: 'checkbox', checked: st.jointFinder !== false, onChange: (e) => { st.jointFinder = e.target.checked; for (const w of S.welds) core.rebuildWeld(w); } }), 'Joint finder (off = old method only)'),
       h('div', { class: 'row' }, h('label', { class: 'l' }, 'Edge angle'), h('input', { type: 'number', min: 5, max: 85, value: st.edgeAngle, onChange: (e) => (st.edgeAngle = Math.max(5, Math.min(85, +e.target.value || 30))) }), h('span', { class: 'mut' }, '°'),
         h('button', { onClick: async () => { if (!S.parts.length) return; await core.redetectEdges(); renderParts(); renderEdgeList(); } }, 'Re-detect'))),
   );
