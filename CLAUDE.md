@@ -352,6 +352,19 @@ New IDs F-58..F-61, W-52.
 - Full-loop ring beads close their root faces round the loop (mitre cap had open edges); `dedupSeams` handles two mitre loops (one cap).
 - Still open: 13d; 62b tacks round a mitre (inside-corner tack is a flat cap, needs a per-tack joint type); W-23 reinforcing size.
 
+## V2.5.1 – weld across a gap to the same body (JT's test/axe114627.STEP)
+JT's part is ONE solid: a base plate bent up into a wall that turns a corner into a second wall (leaning ~8 deg) whose bottom edge
+stands 1-1.8 mm off the base plate (angled gap). Both picks failed. (1) Between 2 faces (wall face + plate top): step 3 of
+`faceFaceChain` measured each face's distance to the plane/plane line by its VERTICES; the big plate top has vertices only at its far
+corners -> "do not touch". Now sampled along the line to the face SURFACE (`faceDist`); the seam is the longest stretch where both faces
+are within the gap tolerance, followed on while the gap grows slowly (sprung-back corner 60a), stopped at a step (wall end rising).
+Was also 4 mm too long (ran past where the wall bottom steps up). Test `test/gap-faces.mjs` (in npm test).
+(2) Clicking the wall's bottom edge: "Nothing is welded" (mate is the same part). `markSelfGapEdges` (core.js, after concave edges):
+an edge whose one face looks straight across <= 3 mm (`SELF_GAP`) at a face of the SAME body facing back, the other face open, becomes
+a weld line like Between 2 faces (`virtual`, `selfGap`, mate slot = -(face across)); the root moves across the gap onto that face along
+the open face's plane, sampled every 0.5 mm, keeping the longest stretch with the face below (the back wall end overhangs the plate
+edge). axe114627: both wall bottom edges weld (28.0 / 27.5 mm). OEM harness unchanged (357/359). Not yet verified by JT.
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -415,4 +428,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.5.0. Older versions are not kept; use git history.
+**Current version:** V2.5.1. Older versions are not kept; use git history.

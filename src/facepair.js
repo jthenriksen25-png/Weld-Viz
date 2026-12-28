@@ -126,9 +126,32 @@ export function faceFaceChain(trisA, trisB, partA, opts = {}) {
     const span = (D) => { let lo = Infinity, hi = -Infinity, dist = Infinity; for (const t of D.tris) for (const v of [t.a, t.b, t.c]) { const s = dot(sub(v, p0), dir); lo = Math.min(lo, s); hi = Math.max(hi, s); dist = Math.min(dist, len(cross(sub(v, p0), dir))); } return { lo, hi, dist }; };
     const sa = span(A), sb = span(B);
     const lo = Math.max(sa.lo, sb.lo), hi = Math.min(sa.hi, sb.hi);
-    if (sa.dist > gapTol || sb.dist > gapTol) return { error: 'These two faces do not touch (gap > ' + gapTol.toFixed(1) + ' mm).' };
     if (hi - lo < 1e-3) return { error: 'The faces do not overlap along their meeting line.' };
-    pts = [mad(p0, lo, dir), mad(p0, hi, dir)];
+    // how far each face is from the line, measured to its surface (a big face with vertices only at its far corners still
+    // runs right past the line), sampled along it: the seam is the longest stretch where both faces are within the gap
+    const NS = 120, okS = [], dS = [], step = (hi - lo) / NS;
+    for (let j = 0; j <= NS; j++) {
+      const q = mad(p0, lo + step * j, dir), da = faceDist(A, q), db = faceDist(B, q);
+      okS.push(da <= gapTol && db <= gapTol); dS.push([da, db]);
+    }
+    // a gap that opens slowly along the seam (sprung-back corner) is followed on past the tolerance; a step (the face ends or
+    // turns away) stops it
+    const grow = (j, k) => dS[k][0] <= 3 * gapTol && dS[k][1] <= 3 * gapTol && Math.abs(dS[k][0] - dS[j][0]) <= 0.25 * step + 0.05 && Math.abs(dS[k][1] - dS[j][1]) <= 0.25 * step + 0.05;
+    for (let pass = 0; pass < 2; pass++) for (let j0 = 0; j0 <= NS; j0++) {
+      const j = pass ? NS - j0 : j0, k = pass ? j - 1 : j + 1;
+      if (okS[j] && k >= 0 && k <= NS && !okS[k] && grow(j, k)) okS[k] = true;
+    }
+    let best = null;
+    for (let j = 0; j <= NS;) {
+      if (!okS[j]) { j++; continue; }
+      let k = j; while (k + 1 <= NS && okS[k + 1]) k++;
+      if (!best || k - j > best[1] - best[0]) best = [j, k];
+      j = k + 1;
+    }
+    if (!best) return { error: 'These two faces do not touch (gap > ' + gapTol.toFixed(1) + ' mm).' };
+    const s0 = lo + (hi - lo) * Math.max(0, best[0] - 0.5) / NS, s1 = lo + (hi - lo) * Math.min(NS, best[1] + 0.5) / NS;
+    if (s1 - s0 < 1e-3) return { error: 'The faces do not overlap along their meeting line.' };
+    pts = [mad(p0, s0, dir), mad(p0, s1, dir)];
   }
   pts = orient(pts);
   const n = pts.length, segN = n - 1;
@@ -148,6 +171,22 @@ export function faceFaceChain(trisA, trisB, partA, opts = {}) {
   ch.mate = dot(nL.subarray(0, 3), nA) > 0.999 ? 'R' : 'L';
   finalizeChain(ch);
   return { chain: ch };
+}
+
+// distance from point p to the nearest triangle of face D
+function faceDist(D, p) {
+  let best = Infinity;
+  for (const t of D.tris) {
+    const h = dot(sub(p, t.a), t.n); if (Math.abs(h) >= best) continue;
+    const f = mad(p, -h, t.n); let inside = true;
+    for (const [u, v] of [[t.a, t.b], [t.b, t.c], [t.c, t.a]]) if (dot(cross(sub(v, u), sub(f, u)), t.n) < 0) { inside = false; break; }
+    if (inside) { best = Math.abs(h); continue; }
+    for (const [u, v] of [[t.a, t.b], [t.b, t.c], [t.c, t.a]]) {
+      const e = sub(v, u), l2 = dot(e, e) || 1, w = Math.max(0, Math.min(1, dot(sub(p, u), e) / l2));
+      best = Math.min(best, len(sub(p, mad(u, w, e))));
+    }
+  }
+  return best;
 }
 
 function boundary(D, q) {
