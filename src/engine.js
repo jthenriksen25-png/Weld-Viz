@@ -464,13 +464,13 @@ export const WELD_TYPES = {
   groove: { label: 'Groove', desc: 'Butt / groove cap' },
 };
 
-export const COMMON_DEFAULTS = { ends: 'square', angular: false, angCount: 2, angEven: true, pitchDeg: 180, startDeg: 0, angleAt: 'start', startOff: 0, endOff: 0, startRef: null, endRef: null, startDim: null, endDim: null, startPlane: null, endPlane: null, trim: true, lenMode: 'full', length: 100, ripple: false };
+export const COMMON_DEFAULTS = { ends: 'square', angular: false, angCount: 2, angEven: true, pitchDeg: 180, startDeg: 0, angleAt: 'start', startOff: 0, endOff: 0, startRef: null, endRef: null, startDim: null, endDim: null, startPlane: null, endPlane: null, trim: true, lenMode: 'full', length: 100, ripple: false, field: false };
 export const TYPE_DEFAULTS = {
   fillet: { leg1: 6, leg2: 6, equal: true, convex: 0.15 },
   stitch: { leg1: 6, leg2: 6, equal: true, convex: 0.15, stitchLen: 40, pitch: 100, pattern: 'ends' },
   tack: { leg1: 5, leg2: 5, equal: true, convex: 0.15, tackLen: 12, placement: 'ends', count: 3, ends: 'round' },
   plug: { fill: 100, crown: 1.5 },
-  groove: { width: 10, height: 1.5, stitch: false, stitchLen: 40, pitch: 100, pattern: 'ends' },
+  groove: { width: 10, height: 1.5, reinforce: 0, stitch: false, stitchLen: 40, pitch: 100, pattern: 'ends' },
 };
 
 export function defaultParams(type) {
@@ -534,6 +534,14 @@ export function computeIntervals(type, p, L, sA = 0, sB = L) {
  *  Merge connected edge chains into continuous paths
  * ------------------------------------------------------------------ */
 export function mergeChains(chains, tol = 1e-3) {
+  // a body/body crossing line picked together with modelled edges of the part it runs on (tab face leaving a slot, next to the
+  // bracket's bottom edges): it joins them as an ordinary edge of that part (its slots become that part's two face normals)
+  const reals = new Set(chains.filter((c) => !c.virtual).map((c) => c.part));
+  if (reals.size === 1) chains = chains.map((c) => {
+    if (!c.ix || !reals.has(c.mateFace)) return c;
+    const r = { ...c, nL: c.nL.map((v) => -v), nR: c.nR.map((v) => -v), part: c.mateFace, mateFace: c.part, virtual: false, ix: false, ixAdopted: true, mate: undefined };
+    return finalizeChain(r);
+  });
   const k = (c, end) => {
     const i = end ? c.n - 1 : 0;
     return Math.round(c.pts[3 * i] / tol) + ',' + Math.round(c.pts[3 * i + 1] / tol) + ',' + Math.round(c.pts[3 * i + 2] / tol);
@@ -1312,6 +1320,14 @@ function jointKind(ch, ctx, maxD) {
     tot++;
     const qb = sm.p.clone().addScaledVector(bis.normalize(), 0.2);
     if (ctx.nearestNormal(qb, pa, maxD)) mated++;
+    const j = jointAt(sm, pa, ctx);
+    if (j.butt) butt++; else if (j.hl) hilo++;
+  }
+  return tot ? { butt: butt / tot, mated: mated / tot, hilo: hilo / tot } : null;
+}
+// one point of a seam: does the mate continue one of the edge's faces flush (butt) or parallel but offset (high-low)?
+function jointAt(sm, pa, ctx) {
+  {
     let isButt = false, isHL = false;
     for (const [nX, nY] of [[sm.nl, sm.nr], [sm.nr, sm.nl]]) {
       const dir = nY.clone().addScaledVector(nX, -nY.dot(nX));
@@ -1331,9 +1347,8 @@ function jointKind(ch, ctx, maxD) {
       }
       if (isButt) break;
     }
-    if (isButt) butt++; else if (isHL) hilo++;
+    return { butt: isButt, hl: isHL };
   }
-  return tot ? { butt: butt / tot, mated: mated / tot, hilo: hilo / tot } : null;
 }
 
 // single-bevel groove prep on a T (PJP / CJP bevel, W-23): the clicked root edge has one face lying on the mate and the
@@ -1602,7 +1617,15 @@ function dedupSeams(paths, reach) {
     return lk(best).dot(lk(sc));
   };
   // a mitre seam: the two loops' faces look ~90 deg apart (outer face + mitre face each); a back weld looks the opposite way
-  for (const c of paths) if (!out.some((o) => look(o, c) > (o.closed && c.closed ? -0.3 : 0.5) && near(o, c) && near(c, o))) out.push(c);
+  // two closed loops (mitre / girth seam of a tube): the same seam when both open to the outside of the tube (or both to the
+  // inside); the faces' look alone varies round a mitre, more so when one tube sits a little off (high-low)
+  const outward = (c) => {
+    const cen = new V(); for (let i = 0; i < c.n; i++) cen.add(new V(c.pts[3 * i], c.pts[3 * i + 1], c.pts[3 * i + 2])); cen.divideScalar(c.n);
+    let sg = 0; for (let k = 0; k < 8; k++) { const sm = sampleAt(c, (c.length * (k + 0.5)) / 8); sg += Math.sign(lk(sm).dot(sm.p.clone().sub(cen))); }
+    return Math.sign(sg);
+  };
+  const same = (o, c) => (o.closed && c.closed ? (look(o, c) > -0.3 || (outward(o) === outward(c) && outward(o) !== 0)) : look(o, c) > 0.5) && near(o, c) && near(c, o);
+  for (const c of paths) if (!out.some((o) => same(o, c))) out.push(c);
   return out;
 }
 
@@ -1629,6 +1652,20 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
   let paths = type !== 'plug' && weld.link === false ? chainsIn : mergeChains(chainsIn);
   if (type === 'groove' && paths.length > 1) paths = dedupSeams(paths, Math.max(p.width || 10, 4) + 2);
 
+  // tacks round a seam that is a butt in places and a corner in others (tube mitre: flush on two sides, inside / outside corner
+  // on the others): each tack gets the joint of its own spot, a small cap on the butt, a fillet tack in the corner (only where
+  // the seam counts as a butt overall, which used to make every tack a flat cap)
+  if (type === 'tack' && !weld._tackKind && ctx.nearestNormal && paths.some((ch) => { const j = !ch.virtual && !ch.flare && !ch.butt ? jointKind(ch, ctx, maxD) : null; return j && j.butt >= 0.35 && j.butt <= 0.85; })) {
+    const rc = buildWeld({ ...weld, _tackKind: 'cap' }, chainsIn, ctx), rf = buildWeld({ ...weld, _tackKind: 'fillet' }, chainsIn, ctx);
+    const gs = [rc.geometry, rf.geometry].filter(Boolean);
+    if (gs.length) {
+      const pos = [], idx = []; for (const g of gs) { const o = pos.length / 3; pos.push(...g.attributes.position.array); for (const k of g.index.array) idx.push(k + o); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3)); g.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1)); g.computeVertexNormals();
+      const st = { ...rf.stats, ...rc.stats, count: rc.stats.count + rf.stats.count, totalLen: rc.stats.totalLen + rf.stats.totalLen, mixedTacks: [rc.stats.count, rf.stats.count] };
+      return { geometry: g, stats: st, dims: [...rc.dims, ...rf.dims], errors: [...new Set([...rc.errors, ...rf.errors])].filter((e) => !e.startsWith('Weld too short')) };
+    }
+  }
+
   let stitchIdx = 0;
   for (const chain0 of paths) {
     // flare weld (pipe / round bar / bend radius against another face): the curved faces are replaced by chord planes
@@ -1641,14 +1678,24 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
     }
     let legA = fl ? fl.legA : legA0, legB = fl ? fl.legB : legB0; const flip = !!weld.flip && !fl;
     // groove on a bevelled T: fill the bevel (legs = bevel run on the mate, bevel width up the plate) with a crown
-    const bev = type === 'groove' && !p.stitch && !fl ? bevelPrep(chain, ctx, maxD) : null;
-    if (bev) { legA = bev.w; legB = bev.run; stats.legMax = Math.max(stats.legMax || 0, bev.w); stats.bevel = bev; }
+    let bev = type === 'groove' && !fl ? bevelPrep(chain, ctx, maxD) : null;
+    // bevelled stem modeled sunk into the base (F-03): the root is a body/body crossing line; read it as the stem's root edge
+    if (!bev && type === 'groove' && !fl && chain.ix) {
+      const ad = finalizeChain({ ...chain, nL: chain.nL.map((v) => -v), nR: chain.nR.map((v) => -v), part: chain.mateFace, mateFace: chain.part, virtual: false, ix: false, ixAdopted: true, mate: undefined });
+      const b2 = bevelPrep(ad, ctx, maxD);
+      if (b2) { chain = ad; bev = b2; }
+    }
+    if (bev) {
+      legA = bev.w; legB = bev.run; stats.legMax = Math.max(stats.legMax || 0, bev.w); stats.bevel = bev;
+      // groove + fillet reinforcement (W-23): the toe on the mate moves out by the reinforcing fillet size
+      if (p.reinforce > 0) { legB += p.reinforce; stats.reinforce = p.reinforce; }
+    }
     if (fl) stats.legMax = Math.max(stats.legMax || 0, fl.legA, fl.legB);
     if (type === 'plug') { buildPlug(closeSmallGap(chain), p, weld, ctx, mb, dims, errors, stats, dimOff, closedSolid); continue; }
 
     // tacks on a flush butt / outside-corner seam are normal shop practice: build them as small caps, not as an error
     const jk0 = type === 'tack' && !chain0.flare && !chain.virtual && !chain.butt ? jointKind(chain, ctx, maxD) : null;
-    const buttTack = !!(jk0 && jk0.butt >= 0.35);
+    const buttTack = weld._tackKind ? weld._tackKind === 'cap' && !chain.virtual && !chain0.flare : !!(jk0 && jk0.butt >= 0.35);
     const grooveLike = (type === 'groove' && !bev) || buttTack || (!!chain.butt && (type === 'stitch' || type === 'tack'));
     const gW = p.width ?? 2 * maxLegAll, gH = p.height ?? Math.max(0.8, 0.25 * maxLegAll);
     const skey = (grooveLike ? 'g:' : 'f:') + chain.key;
@@ -1765,9 +1812,11 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
     }
     // closed loops (all-round): tacks and stitches go evenly round the loop instead of bunching at the seam
     if (ch.closed && s0 < 1e-6 && s1 > L - 1e-6 && !(p.angular && (type === 'stitch' || (type === 'groove' && p.stitch))) && (type === 'tack' || (type === 'stitch' || (type === 'groove' && p.stitch)) && p.pattern !== 'start')) {
-      const a0 = Math.min(type === 'tack' ? p.tackLen : p.stitchLen || 40, L);
+      let a0 = Math.min(type === 'tack' ? p.tackLen : p.stitchLen || 40, L);
       const n = type === 'tack' ? (p.placement === 'mid' || p.placement === 'start' || p.placement === 'end' ? 1 : Math.max(2, Math.round(p.placement === 'spaced' ? p.count || 4 : 4)))
         : Math.max(1, Math.round(L / Math.max(p.pitch || 100, a0 + 1e-3)));
+      // small loop (stud, pin, small tube): the asked number of tacks stays, each shortened so they keep apart (60% of the spacing)
+      if (type === 'tack' && n > 1 && a0 > 0.6 * L / n) { a0 = 0.6 * L / n; stats.tackShort = a0; }
       const canWrap = !grooveLike && p.trim && !!ctx.slice && !chain.virtual;
       intervals = [];
       for (let i = 0; i < n; i++) {
@@ -1799,6 +1848,10 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
     const fullLoop0 = ch.closed && s0 < 1e-6 && s1 > L - 1e-6;
     let badFrames = 0;
 
+    if (weld._tackKind && !chain.virtual && !chain0.flare && !chain.butt) intervals = intervals.filter(([a, b]) => {
+      const sm = sampleAt(ch, Math.min(ch.length - 1e-6, (a + b) / 2));
+      const j = jointAt(sm, partOf(ch, sm.seg), ctx); return (j.butt || j.hl) === (weld._tackKind === 'cap');
+    });
     const useSweep = !grooveLike && p.trim && !!ctx.slice && !chain.virtual;
     let info = null;
     if (useSweep) {
@@ -1849,7 +1902,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
     if (!chain0.flare && !chain.virtual && (type === 'groove' || type === 'fillet' || type === 'stitch' || type === 'tack') && !chain.butt) {
       // wrong weld type for the joint: a fillet on a flush butt/mitre seam, or a groove cap on a T/fillet joint
       const jk = type === 'tack' ? jk0 : jointKind(chain, ctx, maxD);
-      if (jk && !grooveLike && jk.butt >= 0.35) errors.push('This looks like a butt joint (parts end to end, flush) – a Groove weld fits it; a fillet has no corner to sit in');
+      if (jk && !grooveLike && jk.butt >= 0.35 && !weld._tackKind) errors.push('This looks like a butt joint (parts end to end, flush) – a Groove weld fits it; a fillet has no corner to sit in');
       if (jk && type === 'groove' && !bev && jk.butt + jk.hilo < 0.1 && jk.mated > 0.6) errors.push('This looks like a T / fillet joint (one part against the face of the other) – use a Fillet weld; a groove cap does not fit it');
     }
     if (grooveLike && ctx.isInside && (flip || weld.reverse)) {
@@ -2078,6 +2131,12 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
       }
     }
   }
+  // AWS D1.1 (W-13): a root gap over 1/16in increases the fillet leg by the gap; option "Add the root gap to the leg"
+  if (p.gapAdd && !weld._gapPass && (type === 'fillet' || type === 'stitch' || type === 'tack') && stats.gap > 1.59 && mb.pos.length) {
+    const g = Math.round(stats.gap * 10) / 10, q = { ...p, leg1: p.leg1 + g, leg2: (p.equal ? p.leg1 : p.leg2) + g };
+    const r = buildWeld({ ...weld, _gapPass: true, params: q }, chainsIn, ctx);
+    if (r.geometry) { r.stats.gapAdded = g; r.stats.legUsed = Math.max(q.leg1, q.leg2); return r; }
+  }
   const geometry = mb.pos.length ? mb.geometry() : null;
   return { geometry, stats, dims, errors };
 }
@@ -2151,12 +2210,15 @@ function buildPlug(chain, p, weld, ctx, mb, dims, errors, stats, dimOff, closedS
   // the loop must be a hole: just inside it (toward the centre, under its face) is air. The outline of a plate (picked via an
   // open notch at its edge, which has no loop of its own) has metal inside
   if (ctx.isInside && pts.every((q) => Math.abs(q.clone().sub(c).dot(axis)) < 0.2)) {
-    let metal = 0, tot = 0;
+    let metal = 0, tot = 0, other = 0;
     for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 16))) {
       const r = c.clone().sub(pts[i]); r.addScaledVector(axis, -r.dot(axis));
       if (r.lengthSq() < 1e-6) continue;
-      tot++; if (ctx.isInside(pts[i].clone().addScaledVector(r.normalize(), 0.3).addScaledVector(axis, -0.1))) metal++;
+      const q = pts[i].clone().addScaledVector(r.normalize(), 0.3).addScaledVector(axis, -0.1);
+      tot++; if (ctx.isInside(q)) { metal++; if (ctx.insideParts && ctx.insideParts(q).some((pi) => pi >= 0 && pi !== chain.part)) other++; }
     }
+    // the hole is filled by another part (a tab through a slot cut too narrow for it): nothing to plug
+    if (tot && other > 0.7 * tot) { errors.push('This hole is filled by another part (tab or pin through it) – weld that part to this one with a Fillet along where it comes out of the hole'); return; }
     if (tot && metal > 0.7 * tot) { errors.push('This loop is the outside edge of the part, not a hole – a plug/slot weld fills a closed hole; for an open notch, weld its sides with a Fillet'); return; }
   }
   let depth = weld.autoDepth[chain.key];

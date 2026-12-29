@@ -380,6 +380,25 @@ the edges of either face that run along the other face (within reach) and that t
 Checked by sweeping every open edge of JT's parts (fillet 3, finder on vs off, `/tmp/probe/sweep.mjs`-style): axe114627, akk76297 no change,
 SJ35896 6 more edges weld (1.4, 1.6-2.3 mm gaps to its own part), none lost. Not yet verified by JT.
 
+## V2.7.0 – stress cycle 7 (10 new parts, harness 411/411; old 13d and 62b fixed)
+Parts `testdata/oem/cycle-2026-12-29/` (65-74, 8 with CAD defects: studs/rib microns into or off the plate (F-62 new), open corner with a
+sprung wall + split wall, pipe mitre with 0.8 mm high-low off grid, bevelled stem sunk 0.5 mm, tapered gap + near-collinear edge, tabs
+thicker than their slots (F-63 new), angle with non-concentric bend radii (F-64 new), DXF lug with a 0.1 mm step; clean HSS mitre and lid
+corners). Cases `test/oem-weld/cases-c7.mjs` (new `exp.bbHi`; `exp.info` matches the full info line via `hooks.statsLine`, page.js `r.line`).
+31/52 raw before (35/52 without harness slips), 52/52 after. Issue log "Stress cycle 7".
+- **Open corner from its two outer edges** (`openCornerChain`, core.js `jointPass`): two free parallel edges 0.3-15 mm apart -> Between
+  2 faces on the faces that look at each other (fixes 13d, open since cycle 1).
+- **Crossing lines** (`intersect.js`): `unfold` drops a line running out and back over itself; open ends within 0.6 mm of an edge corner on
+  their continuation end on it; `mergeChains` adopts a crossing line picked with edges of the part it runs on as that part's edge (tab
+  lines + bracket edges = one bead). Groove `bevelPrep` also tries a crossing line as the stem's root edge (stem sunk into the base).
+- **Tacks**: closed loops shorten tacks to fit (60 % of spacing) instead of overlapping (studs); seams 35-85 % butt (square tube mitre)
+  build tacks per spot (`weld._tackKind`, `jointAt`): cap on flush/high-low spots, fillet tack in corners (fixes 62b).
+- `dedupSeams`: two closed loops both opening outward = one seam (pipe mitre with high-low).
+- **New options**: Groove "Reinforcing fillet" (`params.reinforce`, W-23); "Field weld" (`params.field`, info line + CSV column, W-32);
+  "Add the root gap to the leg" (`params.gapAdd`, AWS D1.1, rebuild with leg + max gap, W-13); info "multi-pass: about N passes" > 8 mm (W-35).
+- Plug on a hole filled by another part (tab through a slot): own refusal message.
+- The editor info line is now `statsLine(w)` in ui.js (also `hooks.statsLine`). failure-test lowest-y profile identical to V2.6.0.
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -443,4 +462,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.6.0. Older versions are not kept; use git history.
+**Current version:** V2.7.0. Older versions are not kept; use git history.
