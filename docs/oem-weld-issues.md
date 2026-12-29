@@ -1,3 +1,62 @@
+# Stress cycle 7 (2026-12-29): 10 new parts, 52 welds (mostly poorly modeled CAD)
+
+> **Status V2.7.0:** cycle 7 cases 52/52 (first run 31/52; 4 of the 21 misses were harness slips, so 35/52 real); full harness
+> 411/411 (the old open 13d and 62b are fixed too).
+
+Parts: `testdata/oem/cycle-2026-12-29/` (README table). Cases: `test/oem-weld/cases-c7.mjs`, expectations written before the first run.
+New checks: `exp.bbHi` = the bead must reach a coordinate (reinforcing fillet toe, leg increased by the gap); `exp.info` now matches the
+full editor info line (`hooks.statsLine`, page.js `r.line`). Run: `npm run build` then `node test/oem-weld/run.mjs 65 66 67 68 69 70 71 72 73 74`.
+Behaved first time: studs and a rib a few microns into / off the plate (65, F-62, fillets and stitches), wall split in two bodies and a
+sprung wall incl. Between 2 faces (66b-f), pipe mitre cap / tacks / stitch with a 0.8 mm high-low (67a-c), square side of a sunk stem
+(68c/e), 0 -> 3 mm tapered gap fillets and stitches over a near-collinear bottom edge (69c-e), flare-bevel on a non-concentric outer bend
+and the gusset inside it (71, F-64), lug with a DXF profile and a 0.1 mm step (72 sizes / tacks / offsets), HSS mitre caps (73a/b/e),
+lid corners half-open and flush (74).
+
+**Harness slips (not app changes):** 65 stud selector `q[0]--50` (syntax), 71a/e face click 10 mm off the bend arc, 71c/d and 72a/c took
+the short end edges (straight edges only have end points: cycle-7 selectors now also test every segment midpoint).
+
+## C7-1 Tab lines of tabs thicker than their slot: doubled, not joined (F-63; fixed V2.7.0)
+70a/b/d: where a too-thick tab leaves its slot, the body/body crossing line ran out and back over itself (80 mm for a 40 mm tab, 43
+non-manifold edges) and ended 0.3 mm short of the bracket's bottom edge, so edges + tab lines gave 2-4 beads and "stops at a sliver".
+Fix (`intersect.js`): `unfold` keeps the longest run between turn-backs; an open line ending within 0.6 mm of a modelled edge corner on its
+own continuation ends on it; `mergeChains` adopts a crossing line picked with modelled edges of the part it runs on as an ordinary edge of
+that part (slots negated), so the bracket's bottom edges and both tab lines are one 160 mm bead.
+
+## C7-2 Spaced tacks round a small loop overlapped (W-30; fixed V2.7.0)
+65c/d: 3 or 4 tacks of 12 mm round a 3/8in stud (30 mm loop) overlapped into one non-manifold ring. Fix (`buildWeld`, closed loops): the
+asked number of tacks stays and each is shortened to 60 % of the spacing. Info: "tacks shortened to X to fit round the small loop".
+
+## C7-3 Open corner from its two outer edges (13d, W-25; fixed V2.7.0)
+66a and the old 13d: "Nothing is welded" (each edge is a free edge on its own). Fix (`jointPass` -> `openCornerChain`, core.js): when
+exactly two free, parallel edges 0.3-15 mm apart are picked, each edge's face that looks toward the other is found and the seam is built
+as Between 2 faces on those faces. Info: "open corner filled between the two edges".
+
+## C7-4 Pipe mitre with a high-low: both loops gave two caps (W-24, F-61; fixed V2.7.0)
+67d: `dedupSeams` compares the seam faces' look at one point; round a pipe mitre with one pipe 0.8 mm high that came out -0.71. Fix: two
+closed loops are one seam when both open to the outside (or both to the inside) of the tube and lie within reach of each other.
+
+## C7-5 Bevelled stem sunk into the base: groove built a cap only (F-03, W-23; fixed V2.7.0)
+68a/b/d: the root is a body/body crossing line (stem 0.5 mm into the base), so `bevelPrep` (needs a real stem edge) found nothing and the
+cap sat on the bevel, 11 % inside metal. Fix: a crossing line is also tried as the stem's root edge (slots negated); bevel fill now also
+works for a stitched groove.
+
+## C7-6 Reinforcing fillet size, field weld, gap added to the leg, multi-pass (W-23, W-32, W-13, W-35; new in V2.7.0)
+68b, 72a/b, 69b, 69a/72c had no way to say it. New: Groove "Reinforcing fillet" (bevel fill toe moves out on the mate by that size;
+info "bevel X filled flush + Y reinforcing fillet"); "Field weld" option in More options (info line starts with "⚑ field weld", CSV schedule
+column "Field weld"); fillet/stitch/tack "Add the root gap to the leg" (AWS D1.1: over 1/16in the bead is rebuilt with leg + max root gap;
+info "leg increased by the X gap to Y"); info "multi-pass: about N passes" above 8 mm (N = ceil(1.3 (leg/8)^2)).
+
+## C7-7 Tacks round a mitre (old C6-6 / 62b, 73c/d, W-24; fixed V2.7.0)
+Tacks round a seam that is a butt over 35-85 % of its length (square tube mitre) were all flat caps; the inside-corner one ran into the
+other tube. Fix: such a weld is built twice (`weld._tackKind`): tacks on a flush / high-low spot (`jointAt`) as small caps, the others as
+fillet tacks; the two results are merged. Seams under 35 % butt (pipe mitre) keep fillet tacks as before.
+
+## C7-8 Plug on a slot filled by a tab: wrong message (F-63; fixed V2.7.0)
+70e: refused (right) but said "outside edge of the part". Now: "This hole is filled by another part (tab or pin through it) – weld that
+part to this one with a Fillet along where it comes out of the hole".
+
+Still open: W-29 spot welds, W-46 hard-facing (not supported); W-35 pass layering not drawn; field-weld flag symbol not drawn on the model.
+
 # Stress cycle 6 (2026-12-27): 10 new parts, 54 welds (mostly poorly modeled CAD)
 
 > **Status V2.5.0:** cycle 6 cases 53/54 (first run 39/54; 7 of the 15 misses were harness selector slips, so 45/54 real); full harness
@@ -47,7 +106,7 @@ mitre loops gave two caps (`dedupSeams` compared the faces' look at the two loop
 apart). Fix: root strips close round a full loop; `dedupSeams` compares at matching places and accepts > -0.3 for two closed loops (a
 back weld still looks the opposite way).
 
-## C6-6 Tacks on a mitre loop (W-24; OPEN)
+## C6-6 Tacks on a mitre loop (W-24; fixed V2.7.0, see C7-7)
 62b: 4 spaced tacks round a mitre are all built as caps (the seam is 48 % flush butt); the one on the inside corner (a concave 90 deg
 corner where a fillet tack belongs) lies flat and runs into the other tube. Needs a per-tack joint decision (cap on flush / outside
 stretches, fillet in the inside corner). Groove caps round the same loop are fine.

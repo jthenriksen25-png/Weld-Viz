@@ -11,6 +11,35 @@ const len = (a) => Math.hypot(a[0], a[1], a[2]);
 const norm = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 const mad = (a, s, b) => [a[0] + s * b[0], a[1] + s * b[1], a[2] + s * b[2]];
 
+// nearest end point of a modelled edge segment of the given parts within r of p, or null
+function nearVertex(edgeSegs, pis, p, r) {
+  let best = null, bd = r;
+  for (const pi of pis) {
+    const E = edgeSegs && edgeSegs[pi]; if (!E) continue;
+    for (let i = 0; i < E.length; i += 3) {
+      const d = Math.hypot(E[i] - p[0], E[i + 1] - p[1], E[i + 2] - p[2]);
+      if (d < bd) { bd = d; best = [E[i], E[i + 1], E[i + 2]]; }
+    }
+  }
+  return best;
+}
+
+// runs of a polyline between points where it turns straight back (> ~155 deg): the longest one, or null if it never turns back
+function unfold(pts, closed) {
+  const n = pts.length; if (n < 3) return null;
+  const turn = (a, b, c) => dot(norm(sub(b.p, a.p)), norm(sub(c.p, b.p))) < -0.9;
+  const rev = [];
+  for (let k = closed ? 0 : 1; k < (closed ? n : n - 1); k++) if (turn(pts[(k - 1 + n) % n], pts[k], pts[(k + 1) % n])) rev.push(k);
+  if (!rev.length) return null;
+  const seq = closed ? [...pts.slice(rev[0]), ...pts.slice(0, rev[0] + 1)] : pts.slice();
+  const runs = []; let cur = [seq[0]];
+  for (let k = 1; k < seq.length; k++) { cur.push(seq[k]); if (k < seq.length - 1 && turn(seq[k - 1], seq[k], seq[k + 1])) { runs.push(cur); cur = [seq[k]]; } }
+  runs.push(cur);
+  const rl = (r) => { let L = 0; for (let k = 1; k < r.length; k++) L += len(sub(r[k].p, r[k - 1].p)); return L; };
+  let best = runs[0]; for (const r of runs) if (rl(r) > rl(best)) best = r;
+  return best.map((x) => ({ ...x }));
+}
+
 // segment where triangle T2 crosses triangle T1 (both cut), or null
 function triTri(T1, T2, eps) {
   const d = [T2.a, T2.b, T2.c].map((p) => dot(sub(p, T1.a), T1.n));
@@ -135,10 +164,13 @@ export function intersectionChains(parts, edgeSegs, opts = {}) {
     // drop near-duplicate points
     const pts = [line[0]];
     for (let k = 1; k < line.length; k++) if (len(sub(line[k].p, pts[pts.length - 1].p)) > q) pts.push(line[k]); else if (line[k].nA) pts[pts.length - 1].nA = pts[pts.length - 1].nA || line[k].nA;
+    let closed0 = pts.length > 3 && len(sub(pts[0].p, pts[pts.length - 1].p)) < q * 2;
+    if (closed0) pts.pop();
+    // a line that runs out and back over itself (the same crossing found twice, e.g. a tab face leaving a slot that is cut too
+    // narrow for it): keep the longest run between turn-backs
+    { const u = unfold(pts, closed0); if (u) { pts.splice(0, pts.length, ...u); closed0 = false; } }
     let L = 0; for (let k = 1; k < pts.length; k++) L += len(sub(pts[k].p, pts[k - 1].p));
     if (pts.length < 2 || L < minLen) continue;
-    const closed0 = pts.length > 3 && len(sub(pts[0].p, pts[pts.length - 1].p)) < q * 2;
-    if (closed0) pts.pop();
     // split where a face of either body changes sharply (round the end of a gusset pushed into a part: each side is its own
     // line, as with modelled edges); smooth changes (along a bend radius) stay in one line
     { let ref = null; for (const p of pts) { if (p.nA) ref = p; else if (ref) { p.nA = ref.nA; p.nB = ref.nB; } } if (!pts[0].nA) { const f = pts.find((p) => p.nA) || s0; pts[0].nA = f.nA; pts[0].nB = f.nB; } }
@@ -152,6 +184,18 @@ export function intersectionChains(parts, edgeSegs, opts = {}) {
     else { let a0 = 0; for (const c of [...cut, m0 - 1]) { pieces.push({ pts: pts.slice(a0, c + 1).map((x) => ({ ...x })), closed: false }); a0 = c; } }
     for (const pc of pieces) {
     const pts = pc.pts, closed = pc.closed;
+    // an open line ending just short of a modelled edge's corner (the crossing is not found right at the corner): end it on that
+    // corner, so it joins the edge into one weld path
+    if (!closed && pts.length >= 2) for (const e of [0, 1]) {
+      const tip = e ? pts[pts.length - 1] : pts[0], nb = e ? pts[pts.length - 2] : pts[1];
+      const v = nearVertex(edgeSegs, [s0.pa, s0.pb], tip.p, Math.max(0.6, tolE * 2));
+      if (!v || len(sub(v, tip.p)) < 1e-6) continue;
+      // only a corner on the line itself (its continuation), not one of a face below or beside it
+      const tt = norm(sub(tip.p, nb.p)), dv = sub(v, tip.p);
+      if (len(mad(dv, -dot(dv, tt), tt)) > 0.05) continue;
+      const out = dot(sub(v, tip.p), sub(tip.p, nb.p)) > 0;
+      if (out) { const np = { ...tip, p: v }; if (e) pts.push(np); else pts.unshift(np); } else tip.p = v;
+    }
     let Lp = 0; for (let k = 1; k < pts.length; k++) Lp += len(sub(pts[k].p, pts[k - 1].p));
     if (pts.length < 2 || Lp < minLen) continue;
     const n = pts.length, segN = closed ? n : n - 1;

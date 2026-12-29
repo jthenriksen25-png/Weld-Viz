@@ -1424,18 +1424,59 @@ function jointPass(w, chains) {
     out.explain = () => { try { env.caster.withDouble(() => { for (const ch of chains) if (!ch.virtual && !ch.flare && !ch.closed) out.reasons.push(explainFree(ch, env.caster, env.reach, env.names)); }); } catch (err) { console.warn(err); } };
     return out;
   }
+  const kinds = [];
   out.chains = chains.map((ch) => {
     try {
       const part = S.parts[ch.part];
       env.isInsideOwn = part && part.mesh ? (part._tester || (part._tester = makeTester(() => [part.mesh]))).isInside : null;
       const r = findJoint(ch, ctx, env);
+      kinds.push(r.kind);
       if (r.chain !== ch) { out.changed = true; if (r.note) out.notes.push(r.note); }
       if (r.reason) out.reasons.push(r.reason);
       return r.chain;
-    } catch (err) { console.warn('joint finder', err); return ch; }
+    } catch (err) { console.warn('joint finder', err); kinds.push('error'); return ch; }
   });
+  // two free outer edges of an open (relieved) corner picked together: weld the corner between their end faces, like
+  // Between 2 faces on those faces
+  if (chains.length === 2 && kinds.every((k) => k === 'free')) {
+    try { const oc = openCornerChain(chains[0], chains[1]); if (oc) { out.chains = [oc]; out.changed = true; out.reasons = []; out.notes.push('open corner filled between the two edges'); } }
+    catch (err) { console.warn('open corner', err); }
+  }
   out.notes = [...new Set(out.notes)];
   return out;
+}
+
+// open corner from its two outer edges: each edge's face that looks toward the other edge, then the Between-2-faces seam
+function openCornerChain(a, b) {
+  const V3 = (c, i) => new THREE.Vector3(c.pts[3 * i], c.pts[3 * i + 1], c.pts[3 * i + 2]);
+  const mid = (c) => { const s = c.length / 2; let i = 0; while (i < c.segN - 1 && c.cum[i + 1] < s) i++; const u = (s - c.cum[i]) / Math.max(1e-9, c.cum[i + 1] - c.cum[i]); return { p: V3(c, i).lerp(V3(c, (i + 1) % c.n), u), i }; };
+  const tan = (c) => V3(c, c.n - 1).sub(V3(c, 0)).normalize();
+  if (a.closed || b.closed || a.virtual || b.virtual || a.length < 5 || b.length < 5) return null;
+  if (Math.abs(tan(a).dot(tan(b))) < 0.97) return null;
+  const ma = mid(a), mb = mid(b), ta = tan(a), d = mb.p.clone().sub(ma.p); d.addScaledVector(ta, -d.dot(ta));
+  if (d.length() < 0.3 || d.length() > 15) return null;
+  const faceOf = (c, m, toward) => {
+    const t = tan(c), nl = new THREE.Vector3(c.nL[3 * m.i], c.nL[3 * m.i + 1], c.nL[3 * m.i + 2]), nr = new THREE.Vector3(c.nR[3 * m.i], c.nR[3 * m.i + 1], c.nR[3 * m.i + 2]);
+    const dir = toward.clone().normalize(), [n, o] = nl.dot(dir) >= nr.dot(dir) ? [nl, nr] : [nr, nl];
+    if (n.dot(dir) < 0.5) return null;
+    const u = n.clone().cross(t).normalize(); if (u.dot(o) > 0) u.negate();
+    const q = m.p.clone().addScaledVector(u, 0.4), part = S.parts[c.part];
+    const idx = part.indexArr, pos = part.positions, nT = idx ? idx.length / 3 : pos.length / 9, tri = new THREE.Triangle(), cp = new THREE.Vector3(), tn = new THREE.Vector3();
+    let best = -1, bd = 0.05;
+    for (let k = 0; k < nT; k++) {
+      const vi = (j) => (idx ? idx[3 * k + j] : 3 * k + j);
+      tri.a.fromArray(pos, 3 * vi(0)); tri.b.fromArray(pos, 3 * vi(1)); tri.c.fromArray(pos, 3 * vi(2));
+      tri.getNormal(tn); if (tn.dot(n) < 0.98) continue;
+      tri.closestPointToPoint(q, cp); const dd = cp.distanceTo(q); if (dd < bd) { bd = dd; best = k; }
+    }
+    return best < 0 ? null : { tris: faceTrisOf(part, best), point: q.toArray() };
+  };
+  const fa = faceOf(a, ma, d), fb = faceOf(b, mb, d.clone().negate());
+  if (!fa || !fb) return null;
+  const r = faceFaceChain(fa.tris, fb.tris, a.part, { diag: S.diag, clickA: fa.point, clickB: fb.point });
+  if (r.error || !r.chain) return null;
+  r.chain.key = 'oc:' + a.key + '+' + b.key;
+  return r.chain;
 }
 
 export function dimText(kind, v) {
@@ -1575,10 +1616,10 @@ export function weldSummary(w) {
 }
 
 export function weldCSV() {
-  const rows = [['Weld', 'Type', 'Size', 'Edges', 'Beads', 'Total length (mm)', 'Total length (in)']];
+  const rows = [['Weld', 'Type', 'Size', 'Edges', 'Beads', 'Total length (mm)', 'Total length (in)', 'Field weld']];
   for (const w of S.welds) {
     const L = w.stats ? w.stats.totalLen : 0;
-    rows.push([w.name, w.type, weldSummary(w), w.chainKeys.length, w.stats ? w.stats.count : 0, L.toFixed(1), (L / 25.4).toFixed(2)]);
+    rows.push([w.name, w.type, weldSummary(w), w.chainKeys.length, w.stats ? w.stats.count : 0, L.toFixed(1), (L / 25.4).toFixed(2), w.params.field ? 'yes' : '']);
   }
   return rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
 }

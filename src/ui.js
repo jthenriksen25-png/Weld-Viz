@@ -43,7 +43,7 @@ export function buildUI() {
   hooks.renderParts = renderParts; hooks.renderWelds = renderWelds; hooks.renderEditor = renderEditor;
   hooks.renderEdgeList = renderEdgeList; hooks.renderMeasures = renderMeasures; hooks.renderAppearance = renderAppearance;
   hooks.toast = toast;
-  hooks.hint = renderHint; hooks.editorStats = editorStats; hooks.editWeld = editWeld;
+  hooks.hint = renderHint; hooks.editorStats = editorStats; hooks.statsLine = statsLine; hooks.editWeld = editWeld;
   hooks.busy = (msg) => { const o = $('#overlay'); o.hidden = false; o.replaceChildren(h('div', { class: 'card' }, h('h2', {}, 'Working…'), h('p', {}, msg))); };
   hooks.idle = () => { $('#overlay').hidden = true; };
 
@@ -277,6 +277,7 @@ function renderEditor() {
     numField(p.equal ? 'Leg size' : 'Leg 1 (this part)', 'leg1', { pre: 'leg' }),
     p.equal ? null : numField('Leg 2 (mating)', 'leg2', { pre: 'leg' }),
     check('Equal legs', 'equal', renderEditor),
+    check('Add the root gap to the leg', 'gapAdd', null, 'AWS D1.1: where the root gap is over 1/16in (1.6 mm), the fillet leg is increased by the gap'),
     liveInfo(() => `Throat ≈ ${fmt((p.leg1 * (p.equal ? p.leg1 : p.leg2)) / Math.hypot(p.leg1, p.equal ? p.leg1 : p.leg2))}`),
   ];
   const stitchSpacing = () => [
@@ -311,6 +312,8 @@ function renderEditor() {
     h('div', { class: 'info', id: 'plugInfo' }, w.stats?.info ? `${w.stats.info} · depth ${fmt(w.stats.depth ?? 0)}` : 'Click a hole or slot edge'),
     h('div', { class: 'note' }, 'Hole size and depth come from the selected loop; fill % is of the plate thickness.')];
   if (w.type === 'groove') sizes = [numField('Bead width', 'width', { pre: 'width' }), numField('Reinforcement', 'height', { pre: 'height' }),
+    numField('Reinforcing fillet', 'reinforce', { pre: 'leg', min: 0 }),
+    h('div', { class: 'note' }, 'Reinforcing fillet: groove + fillet on a bevelled T (0 = none); the fillet toe moves out on the mating part.'),
     check('Stitch (intermittent groove)', 'stitch', renderEditor),
     ...(p.stitch ? stitchSpacing() : [])];
 
@@ -337,6 +340,7 @@ function renderEditor() {
       w.type !== 'groove' ? selField('Bead profile', 'convex', [[0, 'Flat'], [0.15, 'Slight convex'], [0.3, 'Convex'], [-0.12, 'Concave']]) : null,
       w.type !== 'groove' ? selField('Bead ends', 'ends', [['square', 'Square (CAD style)'], ['round', 'Rounded (as welded)']]) : null,
       w.type !== 'plug' ? check('Ripple texture', 'ripple') : null,
+      check('Field weld (⚑ welded on site)', 'field', null, 'Field weld flag: shown in the info line and the weld schedule (CSV)'),
       w.type !== 'groove' ? check('Keep bead on the metal', 'trim', null, 'Toes follow the real part surfaces; untick only to get the simple straight-leg bead') : null,
       h('label', { class: 'row', title: 'Treat touching selected edges as one continuous run, so stitch spacing carries around bends and the bead has no hard end at corners' }, h('input', { type: 'checkbox', checked: w.link !== false, onChange: (ev) => { w.link = ev.target.checked; changed(); } }), 'Join touching edges into one run')) : null,
     h('div', { class: 'row' }, h('label', { class: 'l' }, 'Color'),
@@ -379,10 +383,24 @@ function renderEditor() {
   editorStats();
 }
 
+// large fillets (W-35): more than one pass above ~8 mm (5/16in), the most a single horizontal pass lays; passes grow with the area
+function passNote(w) {
+  const p = w.params, st = w.stats || {};
+  if (!['fillet', 'stitch', 'tack'].includes(w.type) && !(w.type === 'groove' && st.bevel)) return '';
+  const leg = st.legUsed || (w.type === 'groove' ? Math.max(st.bevel.w, st.bevel.run + (st.reinforce || 0)) : Math.max(p.leg1, p.equal ? p.leg1 : p.leg2));
+  if (!(leg > 8.01)) return '';
+  return ` · multi-pass: about ${Math.ceil(1.3 * (leg / 8) ** 2)} passes (one pass lays up to ~8 mm / 5/16in)`;
+}
+// the editor's info line under the weld (also read by the OEM harness through hooks.statsLine)
+function statsLine(w) {
+  const st = w.stats;
+  return st && w.chainKeys.length ? `${w.params.field ? '⚑ field weld · ' : ''}${core.weldSummary(w)} · ${st.count} bead(s) · ${fmt(st.totalLen)} total` + (st.gap ? ` · root gap ${fmt(st.gap)} bridged` + (st.gapAdded ? ` (leg increased by the ${fmt(st.gapAdded)} gap to ${fmt(st.legUsed)}, AWS D1.1)` : st.gap > 1.6 && w.type !== 'groove' && w.type !== 'plug' ? ` (over 1/16in: AWS D1.1 increases the fillet leg by the gap)` : '') : '') + (st.trimmed ? ` · stops ${fmt(st.trimmed)} short where nothing is against the edge` : '') + (st.note ? ` · ${st.note}` : '') + passNote(w) + (st.tackShort ? ` · tacks shortened to ${fmt(st.tackShort)} to fit round the small loop` : '') + (st.thin ? ` · ⚠ ${fmt(st.thin.leg)} leg is over 1.5× the ${fmt(st.thin.t)} thinner member (over-welded thin stock)` : '') + (st.crossed ? ` · stops at ${st.crossed} part(s) crossing the joint (no snipe / cope there)` : '') + (st.buried ? ` · skips ${st.buried} stretch(es) buried inside another part (overlapping bodies)` : '') + (st.sliver ? ` · stops at ${st.sliver} sliver(s) of the part (snipe / hole cut a hair short, no face to weld to)` : '') + (st.opening ? ` · cap centred on the ${fmt(st.opening)} opening` + (st.fillDepth ? `, filled ${fmt(st.fillDepth)} deep` : '') : '') + (st.bevel ? ` · bevel ${fmt(st.bevel.w)} filled flush + ` + (st.reinforce ? `${fmt(st.reinforce)} reinforcing fillet` : 'crown') + ' (groove on a T)' : '') + (st.access === 'enclosed' ? ' · ⚠ inside a closed part: no torch access' : st.access === 'tight' ? ' · ⚠ tight torch access (no straight path for a 16 mm nozzle to the root)' : '') : 'Nothing selected yet';
+}
+
 function editorStats() {
   const e = S.editing; if (!e) return;
   const w = e.weld, st = w.stats, el = $('#estats'), er = $('#emsg');
-  if (el) el.textContent = st && w.chainKeys.length ? `${core.weldSummary(w)} · ${st.count} bead(s) · ${fmt(st.totalLen)} total` + (st.gap ? ` · root gap ${fmt(st.gap)} bridged` + (st.gap > 1.6 && w.type !== 'groove' && w.type !== 'plug' ? ` (over 1/16in: AWS D1.1 increases the fillet leg by the gap)` : '') : '') + (st.trimmed ? ` · stops ${fmt(st.trimmed)} short where nothing is against the edge` : '') + (st.note ? ` · ${st.note}` : '') + (st.thin ? ` · ⚠ ${fmt(st.thin.leg)} leg is over 1.5× the ${fmt(st.thin.t)} thinner member (over-welded thin stock)` : '') + (st.crossed ? ` · stops at ${st.crossed} part(s) crossing the joint (no snipe / cope there)` : '') + (st.buried ? ` · skips ${st.buried} stretch(es) buried inside another part (overlapping bodies)` : '') + (st.sliver ? ` · stops at ${st.sliver} sliver(s) of the part (snipe / hole cut a hair short, no face to weld to)` : '') + (st.opening ? ` · cap centred on the ${fmt(st.opening)} opening` + (st.fillDepth ? `, filled ${fmt(st.fillDepth)} deep` : '') : '') + (st.bevel ? ` · bevel ${fmt(st.bevel.w)} filled flush + crown (groove on a T)` : '') + (st.access === 'enclosed' ? ' · ⚠ inside a closed part: no torch access' : st.access === 'tight' ? ' · ⚠ tight torch access (no straight path for a 16 mm nozzle to the root)' : '') : 'Nothing selected yet';
+  if (el) el.textContent = statsLine(w);
   if (er) er.textContent = w.errors.join(' · ');
   const pi = $('#plugInfo'); if (pi && st?.info) pi.textContent = `${st.info} · depth ${fmt(st.depth ?? 0)}`;
 }
