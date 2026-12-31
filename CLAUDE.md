@@ -399,6 +399,25 @@ corners). Cases `test/oem-weld/cases-c7.mjs` (new `exp.bbHi`; `exp.info` matches
 - Plug on a hole filled by another part (tab through a slot): own refusal message.
 - The editor info line is now `statsLine(w)` in ui.js (also `hooks.statsLine`). failure-test lowest-y profile identical to V2.6.0.
 
+## V2.8.0 – stress cycle 8 (10 new parts, modeled weld bodies, plug over a mirrored hole, hopper corners, lap-edge max)
+Parts `testdata/oem/cycle-2026-12-31/` (75-84, 8 with CAD defects: modeled helical threads on a rod / weld nut (F-65), cylinder faces split
+in quarters / halves incl. a saddle (F-66), bracket 152 m from the origin (F-67), weld beads modeled as solid bodies, one 0.1 mm into the
+parts (F-68), plug holes over a wrong-hand hole pattern (F-69), one-body box with 0.25 mm corner-gap slots; hopper with compound-angle
+corners open 1.5 mm (W-53), 20 mm fillets on a skewed T, spot-weld lap). Cases `test/oem-weld/cases-c8.mjs` (new check `exp.errRe` = the
+refusal must give the reason). 38/56 raw (46/56 without harness slips / 2 corrected expectations) before, 56/56 after; full harness 467/467. Issue log "Stress cycle 8".
+- **Weld already modeled** (`modeledWeldBody`, engine.js; `ctx.partNear`/`ctx.partName`, core.js): an edge buried in a body named like a weld,
+  or a body lying wholly within max(12 mm, 2.5 legs) of the weld line, is refused with "A weld is already modeled here: X is a weld bead body".
+- **Plug over a hole in the mate** (`buildPlug`): > 85 % of the hole without metal under the plate = refusal (wrong-hand / mirrored part?),
+  15-85 % = info "about X% of the plug is over a hole in the part below".
+- **Open corner from two outer edges** also when each edge alone found the other part ("mate"/"gap" kinds, two parts); parallel facing end
+  faces (corner open along the mitre plane) use the outer faces (`openCornerChain`).
+- **Between 2 faces** (facepair step 3): a face with corners next to the line ends there (slanted hopper corner ran 10 mm into the flange).
+- **Mate's end face across a root gap** (segment info `alt` in `buildWeld`, `sweepAt`/`finishProfile` in `buildSweep`): where the sweep finds
+  no bead with the mate's nearest face (end face looking back across the gap), the mate face a little further out is tried (hopper inside corner).
+- **Lap-edge maximum** (`memberThickness` lap detection, info line): fillet along the edge of a lapped plate over its thickness (under 1/4in) or
+  thickness - 1/16in (AWS D1.1).
+- Harness: gap check skips the end point of an open weld where a second part is within reach (3-part corner).
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -462,4 +481,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.7.0. Older versions are not kept; use git history.
+**Current version:** V2.8.0. Older versions are not kept; use git history.

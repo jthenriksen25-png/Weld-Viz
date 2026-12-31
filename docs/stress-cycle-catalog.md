@@ -108,6 +108,11 @@ or multibody model exports them to STEP.
 | F-62 | Translator rounding noise: faces a few microns into / off their mate | STEP round-trip or a unit conversion moves a part 0.001-0.01 mm; mated faces are no longer coincident, near-coplanar faces cross each other | Studs 0.002 mm into / 0.003 mm above a plate, rib 0.004 mm into it |
 | F-63 | Tab thicker than its slot (gauge changed after the slot was cut) | Bracket re-gauged (e.g. 12ga -> 10ga) without re-cutting the slots in the mate: tabs interfere with the slot walls; the tab line on the plate is a body/body crossing line | 10ga tabs in slots cut for 3.0 mm: 0.21 mm into each slot wall |
 | F-64 | Non-concentric bend radii (angle drawn as an extrusion) | Formed part sketched as a profile instead of a sheet-metal feature: outer bend radius drawn as its own arc (not inner + T, not on the same centre), so the bend is thinner/thicker than the gauge | 7ga angle, inner R4.55, outer R10.1 about a centre 1 mm off (0.9 mm thin at mid-arc) |
+| F-65 | Modeled threads on purchased hardware (vendor / Toolbox download) | Threaded rod, stud or weld nut downloaded with real helical threads: the weld loop at the base is a circle with the thread groove notched into it, the rod has 40+ faces | M16 rod threaded right down into the plate, rod with a 3 mm shank, hex weld nut with a modeled internal thread |
+| F-66 | Cylinder faces split into halves / quarters by seam edges | Some translators (and Inventor / Creo exports) split every periodic face: a pipe's base loop arrives as 2-4 arcs, seams at odd angles | 3in pipe split in quarters, round bar in halves (seams at 45 deg), saddle with both pipes in halves |
+| F-67 | Weldment exported in plant / site coordinates, far from the origin | Plant, building or machine-layout models keep global coordinates (hundreds of metres); single-precision meshes lose ~0.01-0.03 mm there | Bracket at x 152400, y 60960, z 3048 mm (500 ft / 200 ft / 10 ft) |
+| F-68 | Weld beads modeled as solid bodies in the customer CAD | Weldment "fillet bead" feature or weld bodies exported with the parts: the joint edge is buried in a bead body, sometimes overlapping the parts a little | 8 mm bead prism along a T root, 6 mm bead on a gusset foot 0.1 mm into both parts, ring bead round a pipe stub |
+| F-69 | Plug holes over a mate drilled for the wrong hand (mirrored hole pattern) | Left/right-hand parts mixed up or a mirrored copy: the mate has its own holes where the plug holes are, fully or partly | Lap with three 20 mm plug holes: one right over a base hole, one half over it, one over solid base |
 
 ---
 
@@ -184,6 +189,7 @@ AISC detailing guides (weld access holes, copes), shop practice.
 | W-50 | Plug weld in a countersunk hole (countersink angle in the plug symbol) | fill follows the countersink cone; partial fill narrower than the top edge |
 | W-51 | Open-ended slot / notch at a plate edge (notch weld) | no closed loop; app refuses the plug with a clear message, the notch sides weld as a fillet |
 | W-52 | Knife plate / slotted tube end connection (plate through a slot in a pipe or HSS, 4 fillets along the slot) | slot often overcut past the plate; the weld stops where the plate ends |
+| W-53 | Hopper / transition with compound-angle corner seams (plates cut on the corner planes, outside corner open 1-2 mm) | corner welded from outside (open corner) or inside across the gap; dihedral is not 90 deg and varies with the slope |
 
 ---
 
@@ -192,7 +198,7 @@ AISC detailing guides (weld access holes, copes), shop practice.
 Which test parts already exercise each item. `x` = covered and in the harness (`test/oem-weld/cases.mjs`), `p` = partial.
 **Update this table at the end of every stress cycle** (add the new part numbers, add new IDs you invented).
 
-Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/oem/cycle-2026-12-19/` (cycle 2). c3-25..34 = `testdata/oem/cycle-2026-12-21/` (cycle 3). c4-35..44 = `testdata/oem/cycle-2026-12-23/` (cycle 4). c5-45..54 = `testdata/oem/cycle-2026-12-25/` (cycle 5). c6-55..64 = `testdata/oem/cycle-2026-12-27/` (cycle 6). c7-65..74 = `testdata/oem/cycle-2026-12-29/` (cycle 7). Demo = built-in demo model. FT = `testdata/Failure Test.STEP` replica.
+Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/oem/cycle-2026-12-19/` (cycle 2). c3-25..34 = `testdata/oem/cycle-2026-12-21/` (cycle 3). c4-35..44 = `testdata/oem/cycle-2026-12-23/` (cycle 4). c5-45..54 = `testdata/oem/cycle-2026-12-25/` (cycle 5). c6-55..64 = `testdata/oem/cycle-2026-12-27/` (cycle 6). c7-65..74 = `testdata/oem/cycle-2026-12-29/` (cycle 7). c8-75..84 = `testdata/oem/cycle-2026-12-31/` (cycle 8). Demo = built-in demo model. FT = `testdata/Failure Test.STEP` replica.
 
 ### Flaws
 | ID | Covered by | Status |
@@ -240,7 +246,7 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | F-42 | c3-32e/f (0.4 mm nubs) | x |
 | F-43 | c4-35a (hem 0.1 mm into its wall, one solid); JT's SJ35896 | x |
 | F-44 | c4-35b/c (hem flush, coincident faces, straight edge); c5-45a/b (S-edge doubler as a 2nd lump of the body); c6-59 (hem with an S edge on ONE connected body); JT's SJ35896 S-edge | x |
-| F-45 | c4-36c (4 closed corners, 3 mm V); JT's SJ35896 | x |
+| F-45 | c4-36c (4 closed corners, 3 mm V); JT's SJ35896, c8-81 (one-body box, parallel 0.25 mm corner-gap slots: inside corner, outside groove, tacks) | x |
 | F-46 | c4-36d/e (relief hole through both bends + V, two pieces clicked); SJ35896 | x |
 | F-47 | c4-37a/b/e (0.2 mm strip face 0.05 proud, 0.1 mm step) | x |
 | F-48 | c4-38a-c (wire 2 / 3 mm forward of the tab edge, Flip); wire-tab.mjs | x |
@@ -260,6 +266,11 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | F-62 | c7-65 (studs 0.002 mm in / 0.003 mm off, rib 0.004 mm in: fillet, tacks, stitch) | x |
 | F-63 | c7-70 (tabs 0.21 mm into slots: weld along edges + tab lines as one bead, stitch, tacks, plug refused) | x |
 | F-64 | c7-71 (non-concentric outer bend: flare-bevel to the base, gusset inside) | x |
+| F-65 | c8-75 (rod threaded into the plate, rod with shank, threaded weld nut: fillet, tacks, degree stitches) | x |
+| F-66 | c8-76 (pipe in quarters, bar in halves: loops, tacks, degree / pitch stitches), c8-83 (saddle, both pipes in halves) | x |
+| F-67 | c8-77 (bracket 152 m from the origin: fillets, tacks, Flat-face end, Between 2 faces, plug) | x |
+| F-68 | c8-78 (bead prism, gusset bead 0.1 mm into both parts), c8-84 (ring bead): refused with "a weld is already modeled here", V2.8.0 | x |
+| F-69 | c8-79 (plug over a base hole refused; half over a hole: bead + warning, V2.8.0) | x |
 
 ### Weld features
 | ID | Covered by | Status |
@@ -290,13 +301,13 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | W-26 | demo lap plate, c3-31a/b/e (incl. underside pick) | x |
 | W-27 | demo slot, c3-31c | x |
 | W-28 | 09e | x (fills through the tab) |
-| W-29 | - | uncovered (not supported) |
-| W-30 | c7-65 (3/8in studs welded all round as a fillet, tacks; stud welding itself not modeled) | p |
+| W-29 | c8-82d (plug on a 14ga lap edge refused; spot welds themselves not modeled) | p (not supported, clear refusal) |
+| W-30 | c7-65 (3/8in studs welded all round as a fillet, tacks; stud welding itself not modeled), c8-75 (threaded rods / weld nut with modeled threads) | p |
 | W-31 | c3-34c/d (flush 14ga flanges) | x |
 | W-32 | c7-72a/b ("Field weld" option: flag in the info line and the CSV schedule, V2.7.0) | x (no flag symbol on the model) |
 | W-33 | 01e, 02c2, 04e, 05d, 08f, 12e | x |
 | W-34 | - | uncovered |
-| W-35 | c6-63a-c (16 mm fillet on 1in T), c7-69a, c7-72c (pass-count note above 8 mm, V2.7.0) | p (single bead, no pass layering) |
+| W-35 | c6-63a-c (16 mm fillet on 1in T), c7-69a, c7-72c (pass-count note above 8 mm, V2.7.0), c8-82a/b (20 mm on a 70 / 110 deg skewed T) | p (single bead, no pass layering) |
 | W-36 | c4-44a-d (R20 access hole, splice welded through it) | x |
 | W-37 | 02 (snipe gussets), c5-45f/g (snipe clear of a bend), c5-46d | x |
 | W-38 | 02e, c5-46b (both sides + squared toe as one wrap) | x |
@@ -313,6 +324,8 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | W-49 | c4-37c (rib across a 1.5 mm base seam) | x |
 | W-50 | c5-54a-c (countersunk plug, full and 50 % fill) | x |
 | W-51 | c5-54d/e (notch refused as a plug, sides welded as a fillet) | x (notch fill not supported) |
+| W-52 | c6-56 (knife plate in a slotted pipe) | x |
+| W-53 | c8-80 (hopper corner from both outer edges / Between 2 faces / inside across the gap, tacks, bottom to the ring flange; V2.8.0) | x |
 
 ### Cycle history
 | Cycle | Date | Parts | Catalog items targeted | Invented (new IDs added) |
@@ -324,3 +337,4 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | 5 | 2026-12-25 | testdata/oem/cycle-2026-12-25 45-54 (10 parts, 62 cases; 7 with CAD defects) | F-19/26/44, W-10/13/16/17/20/25/37/38 (11 uncovered/partial), F-02/F-03 harder (gap turning into interference), F-06 | F-55 DXF polyline holes, F-56 B-spline faces, F-57 near-collinear sketch lines, W-50 countersunk plug, W-51 open notch |
 | 6 | 2026-12-27 | testdata/oem/cycle-2026-12-27 55-64 (10 parts, 54 cases; 8 with CAD / fit-up defects) | W-04/05/13/15/19/20/24/35, F-15/44 (10 uncovered/partial), F-02/04/12/23 harder | F-58 split-body export, F-59 copy mirrored about the wrong plane, F-60 untrimmed weldment members, F-61 high-low, W-52 knife plate in a slotted pipe |
 | 7 | 2026-12-29 | testdata/oem/cycle-2026-12-29 65-74 (10 parts, 52 cases; 8 with CAD defects) | W-13/23/24/25/30/32/35 (7 uncovered/partial), F-61/F-02 harder (pipe high-low, 0 -> 3 mm gap) | F-62 translator rounding noise, F-63 tab thicker than its slot, F-64 non-concentric bend radii |
+| 8 | 2026-12-31 | testdata/oem/cycle-2026-12-31 75-84 (10 parts, 56 cases; 8 with CAD defects) | W-29/30/35 (uncovered/partial), F-45/F-66 harder variants, F-62 type overlap on bead bodies | F-65 modeled threads, F-66 split cylinder faces, F-67 plant coordinates, F-68 modeled weld bodies, F-69 mirrored plug-hole pattern, W-53 hopper compound corners |
