@@ -125,6 +125,10 @@ export function faceFaceChain(trisA, trisB, partA, opts = {}) {
     const p0 = [c1 * nA[0] + c2 * nB[0], c1 * nA[1] + c2 * nB[1], c1 * nA[2] + c2 * nB[2]];
     const span = (D) => { let lo = Infinity, hi = -Infinity, dist = Infinity; for (const t of D.tris) for (const v of [t.a, t.b, t.c]) { const s = dot(sub(v, p0), dir); lo = Math.min(lo, s); hi = Math.max(hi, s); dist = Math.min(dist, len(cross(sub(v, p0), dir))); } return { lo, hi, dist }; };
     const sa = span(A), sb = span(B);
+    // a face with corners next to the line ends where those corners are: its far vertices project past them along a slanted
+    // line (trapezoid side of a hopper), and the face's edge stays within the gap tolerance for a while beyond its end
+    const nearS = (D, sp) => { let lo = Infinity, hi = -Infinity; for (const t of D.tris) for (const v of [t.a, t.b, t.c]) { if (len(cross(sub(v, p0), dir)) > 2 * gapTol) continue; const s = dot(sub(v, p0), dir); lo = Math.min(lo, s); hi = Math.max(hi, s); } if (hi - lo > 1e-3) { sp.lo = Math.max(sp.lo, lo); sp.hi = Math.min(sp.hi, hi); } };
+    nearS(A, sa); nearS(B, sb);
     const lo = Math.max(sa.lo, sb.lo), hi = Math.min(sa.hi, sb.hi);
     if (hi - lo < 1e-3) return { error: 'The faces do not overlap along their meeting line.' };
     // how far each face is from the line, measured to its surface (a big face with vertices only at its far corners still

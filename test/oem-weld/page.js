@@ -72,7 +72,8 @@ T.build = () => {
   { const vs = []; for (let i = 0; i < nV; i += Math.max(1, Math.floor(nV / 6000))) if (used[i]) vs.push([pa[3*i], pa[3*i+1], pa[3*i+2]]);
     for (const k of w.chainKeys) { const ch = S.chainsByKey.get(k), P = pts(ch), own = ch.part;
       for (let j = 0; j < P.length; j += Math.max(1, Math.floor(P.length / 40))) { const q = P[j];
-        let mate = -1, md = 1e9; for (let pi = 0; pi < S.parts.length; pi++) { if (pi === own) continue; const d = T.distTo(pi, q); if (d < md) { md = d; mate = pi; } }
+        let mate = -1, md = 1e9, nClose = 0; for (let pi = 0; pi < S.parts.length; pi++) { if (pi === own) continue; const d = T.distTo(pi, q); if (d < 0.6 * maxLeg) nClose++; if (d < md) { md = d; mate = pi; } }
+        if (!ch.closed && (j === 0 || j === P.length - 1) && nClose > 1) continue; // end of the weld at a 3-part corner: mate ambiguous
         if (mate < 0 || md > 0.6 * maxLeg || md < 0.3) continue; // only real gaps (0.3 mm .. 0.6 leg)
         const near = vs.filter((v) => Math.hypot(v[0]-q[0], v[1]-q[1], v[2]-q[2]) < 1.2 * maxLeg); if (near.length < 3 || !near.some((v) => Math.hypot(v[0]-q[0], v[1]-q[1], v[2]-q[2]) < 0.35 * maxLeg)) continue;
         gapN++; let best = 1e9; for (const v of near) best = Math.min(best, T.distTo(mate, v)); if (best > gapMax) gapMax = best; if (best > 0.3) gapBad++; } } }

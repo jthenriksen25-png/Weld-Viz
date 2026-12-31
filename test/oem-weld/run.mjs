@@ -8,7 +8,8 @@ import { CASES as C4 } from './cases-c4.mjs';
 import { CASES as C5 } from './cases-c5.mjs';
 import { CASES as C6 } from './cases-c6.mjs';
 import { CASES as C7 } from './cases-c7.mjs';
-const CASES = [...C1, ...C2, ...C3, ...C4, ...C5, ...C6, ...C7];
+import { CASES as C8 } from './cases-c8.mjs';
+const CASES = [...C1, ...C2, ...C3, ...C4, ...C5, ...C6, ...C7, ...C8];
 const OUT = process.env.OUT || '/tmp/oem/'; fs.mkdirSync(OUT, { recursive: true });
 const only = process.argv.slice(2);
 const dirs = ['testdata/oem', ...fs.readdirSync('testdata/oem').filter((d) => d.startsWith('cycle-')).map((d) => 'testdata/oem/' + d)];
@@ -39,7 +40,7 @@ for (const cs of CASES) {
   r.id = cs.id; r.what = cs.what; r.keyLen = +keyLen.toFixed(1); r.toasts = toasts; r.logs = [...logs]; r.notes = notes;
   // judge
   const e = cs.exp || {}, fails = [];
-  if (e.err) { if (!(r.err && r.err.length) && r.mesh) fails.push('expected an error/refusal, got a bead'); }
+  if (e.err) { if (!(r.err && r.err.length) && r.mesh) fails.push('expected an error/refusal, got a bead'); else if (e.errRe && !new RegExp(e.errRe, 'i').test((r.err || []).join(' ') + ' ' + (r.toasts || []).join(' '))) fails.push(`refusal "${(r.err || []).join(' | ')}" does not say /${e.errRe}/`); }
   else {
     if (r.err && r.err.length) fails.push('error: ' + r.err.join(' | '));
     if (!r.mesh) fails.push('no bead');

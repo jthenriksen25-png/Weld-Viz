@@ -1101,7 +1101,15 @@ function buildSweep(ch, a, b, ctx, P) {
     return profile0(sec, s);
   };
   const profile0 = (sec, s) => {
-    const I = info[sec.seg], m = sec.m;
+    const I0 = info[sec.seg];
+    let r = sweepAt(I0, sec, s);
+    // the mate's nearest face looks straight back across a root gap (end face of a plate at an open corner): try the mate's face
+    // a little further out, the one the leg lies on
+    if (!r && I0.alt && I0.alt.dirs) r = sweepAt({ ...I0, ...I0.alt }, sec, s);
+    return finishProfile(I0, sec, s, r);
+  };
+  const sweepAt = (I, sec, s) => {
+    const m = sec.m;
     const phase = ((s - a) / ripPeriod) * Math.PI * 2;
     const proj = (v) => { const r = v.clone().addScaledVector(m, -v.dot(m)); return r.lengthSq() > 1e-10 ? r.normalize() : null; };
     let r = null, dbgW = null;
@@ -1127,6 +1135,10 @@ function buildSweep(ch, a, b, ctx, P) {
       }
     }
     if (globalThis.__dbgSweep && r) globalThis.__dbgSweep.push({ s: +s.toFixed(3), seg: sec.seg, wrap: +sec.wrap.toFixed(2), R: sec.R.toArray().map((v) => +v.toFixed(2)), A: r.ring[0].toArray().map((v) => +v.toFixed(2)), B: r.ring[N_SEG].toArray().map((v) => +v.toFixed(2)), M: r.ring[N_SEG >> 1].toArray().map((v) => +v.toFixed(2)), W: dbgW, ring: r.ring.map((v) => v.toArray().map((x) => +x.toFixed(3))) });
+    return r;
+  };
+  const finishProfile = (I, sec, s, r) => {
+    const m = sec.m, phase = ((s - a) / ripPeriod) * Math.PI * 2;
     if (!r && !sec.retry) {
       // degenerate cut (e.g. exactly through a vertex at a pointed end): nudge the section a hair inside the run
       for (const f of [0.01, 0.04]) {
@@ -1428,15 +1440,17 @@ function blockedRanges(ch, ctx, leg, mating) {
 // the bead would sit on is covered by that part from the root up to a leg, so nothing can be welded there
 function buriedRanges(ch, ctx, leg, maxD) {
   if (!ctx.insideParts || !ctx.nearestNormal) return [];
-  const L = ch.length, k = Math.min(1000, Math.max(8, Math.ceil(L / Math.max(1, leg / 2)))), out = [];
+  const L = ch.length, k = Math.min(1000, Math.max(8, Math.ceil(L / Math.max(1, leg / 2)))), out = [], by = new Set();
   const flags = [];
+  out.by = by; by.mates = new Set(); // (a bead body overlapping the parts can be taken for the mate)
   for (let i = 0; i < k; i++) {
     const s = (L * (i + 0.5)) / k, sm = sampleAt(ch, s), own = partOf(ch, sm.seg);
     const bis = sm.nl.clone().add(sm.nr);
     const h = bis.lengthSq() > 1e-6 ? ctx.nearestNormal(sm.p.clone().addScaledVector(bis.normalize(), 0.2), own, maxD) : null;
     const mate = h ? h.part : -1;
+    if (mate >= 0) by.mates.add(mate);
     // covered by a THIRD part (not the welded part, not its mate: an acute corner puts these points inside the mate)
-    const third = (q) => ctx.insideParts(q).some((pi) => pi !== own && pi !== mate && pi >= 0);
+    const third = (q) => { const ps = ctx.insideParts(q).filter((pi) => pi !== own && pi !== mate && pi >= 0); ps.forEach((pi) => by.add(pi)); return ps.length > 0; };
     flags.push([[sm.nr, sm.nl], [sm.nl, sm.nr]].some(([nF, nO]) => {
       const u = nO.clone().addScaledVector(nF, -nO.dot(nF));
       if (u.lengthSq() < 1e-4) return false;
@@ -1445,7 +1459,7 @@ function buriedRanges(ch, ctx, leg, maxD) {
     }));
   }
   // mostly buried: the rest is the tip where the covering part runs out (gusset point), not a weld
-  if (flags.filter(Boolean).length > 0.8 * k) return [[0, L]];
+  if (flags.filter(Boolean).length > 0.8 * k) { const all = [[0, L]]; all.by = by; return all; }
   for (let i = 0; i < k; i++) {
     if (!flags[i]) continue;
     let j = i; while (j + 1 < k && flags[j + 1]) j++;
@@ -1454,6 +1468,19 @@ function buriedRanges(ch, ctx, leg, maxD) {
     i = j;
   }
   return out;
+}
+
+// a covering part that is a weld bead modeled in the CAD (weldment "fillet bead" feature, weld bodies exported with the parts):
+// named like a weld, or a small body lying wholly within a few legs of the weld line (bead prism along an edge, bead ring round a stub)
+function modeledWeldBody(by, ch, ctx, leg) {
+  if (!by || !by.size) return null;
+  for (const pi of new Set([...by, ...(by.mates || [])])) {
+    const nm = ctx.partName ? ctx.partName(pi) || '' : '';
+    if (!ctx.partNear) return /weld|bead|wld/i.test(nm) ? pi : null;
+    const R = /weld|bead|wld/i.test(nm) ? Math.max(50, 5 * leg) : Math.max(12, 2.5 * leg);
+    if (ctx.partNear(pi, ch.pts, ch.closed, R)) return pi;
+  }
+  return null;
 }
 
 // stretches where the welded part's leg face is only a sliver (a snipe or mouse hole cut 0.05 mm short leaves a tongue / web
@@ -1538,23 +1565,28 @@ function torchAccess(ch, ctx, leg, mating) {
   return null;
 }
 
-function memberThickness(ch, ctx, maxD) {
-  const ts = [];
+function memberThickness(ch, ctx, maxD, lapOut) {
+  const ts = [], laps = [];
   for (const fr of [0.2, 0.5, 0.8]) {
     const sm = sampleAt(ch, ch.length * fr), pa = partOf(ch, sm.seg);
+    const bis = sm.nl.clone().add(sm.nr);
+    const h = bis.lengthSq() > 1e-6 ? ctx.nearestNormal(sm.p.clone().addScaledVector(bis.normalize(), 0.2), pa, maxD) : null;
     let own = Infinity;
     for (const [n, o] of [[sm.nl, sm.nr], [sm.nr, sm.nl]]) {
       const q = sm.p.clone().addScaledVector(n, -0.05).addScaledVector(o, -0.05);
       const d = ctx.castRay(q, n.clone().negate(), 200);
-      if (d != null && d > 0.05 && !(ctx.sDist && ctx.sDist(q.clone().addScaledVector(n, -d), pa) > 0.02)) own = Math.min(own, d + 0.05);
+      if (d != null && d > 0.05 && !(ctx.sDist && ctx.sDist(q.clone().addScaledVector(n, -d), pa) > 0.02)) {
+        own = Math.min(own, d + 0.05);
+        // lap: this face lies on the mate (normals opposite), so the weld runs along the plate's edge, thickness d across it
+        if (h && h.n.dot(n) < -0.95 && h.pt.distanceTo(sm.p) < 0.5) laps.push(d + 0.05);
+      }
     }
-    const bis = sm.nl.clone().add(sm.nr);
-    const h = bis.lengthSq() > 1e-6 ? ctx.nearestNormal(sm.p.clone().addScaledVector(bis.normalize(), 0.2), pa, maxD) : null;
     let mate = Infinity;
     if (h) { const d = ctx.castRay(h.pt.clone().addScaledVector(h.n, -0.05), h.n.clone().negate(), 200); if (d != null && d > 0.05) mate = d + 0.05; }
     const t = Math.min(own, mate);
     if (isFinite(t)) ts.push(t);
   }
+  if (lapOut && laps.length >= 2) { laps.sort((a, b) => a - b); lapOut.t = laps[laps.length >> 1]; }
   if (!ts.length) return null;
   ts.sort((a, b) => a - b);
   return ts[ts.length >> 1];
@@ -1840,7 +1872,12 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
         }
         if (out.length !== intervals.length || out.some(([u, v], i) => !intervals[i] || Math.abs(u - intervals[i][0]) + Math.abs(v - intervals[i][1]) > 1e-3)) stats.crossed = (stats.crossed || 0) + bl.length - th.length - bu.length;
         intervals = out;
-        if (!intervals.length) { errors.push(bu.length ? 'This edge is buried inside another part (overlapping bodies) – nothing to weld here' : 'Another part sits across this whole joint – nothing to weld here'); continue; }
+        if (!intervals.length) {
+          const wb = bu.length ? modeledWeldBody(bu.by, ch, ctx, maxLegAll) : null;
+          errors.push(wb != null ? `A weld is already modeled here: “${ctx.partName ? ctx.partName(wb) : 'part ' + (wb + 1)}” is a weld bead body covering this edge (weld body from the CAD) – nothing to add; hide or delete that body to weld here instead`
+            : bu.length ? 'This edge is buried inside another part (overlapping bodies) – nothing to weld here' : 'Another part sits across this whole joint – nothing to weld here');
+          continue;
+        }
       }
       if (ctx.castRay && !stats.access) { const ac = torchAccess(ch, ctx, maxLegAll, mating); if (ac) stats.access = ac; }
     }
@@ -1857,12 +1894,19 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
     if (useSweep) {
       info = [];
       for (let i = 0; i < ch.segN; i++) {
-        let f = segFrame(ch, i, mating), nB = null, bPart = partOf(ch, i);
+        let f = segFrame(ch, i, mating), nB = null, bPart = partOf(ch, i), alt = null;
         if (ctx.nearestNormal) {
-          const mid = f.p0.clone().addScaledVector(f.t, f.len / 2);
+          const mid = f.p0.clone().addScaledVector(f.t, f.len / 2), root = mid.clone();
           const bis = f.nM.clone().add(f.nS);
           const q = mid.addScaledVector(bis.lengthSq() > 1e-6 ? bis.normalize() : f.nS, 0.2);
-          const hit = ctx.nearestNormal(q, partOf(ch, i), maxD);
+          let hit = ctx.nearestNormal(q, partOf(ch, i), maxD);
+          // nearest is the mate's face looking straight back across a root gap (end face of a plate across an open corner):
+          // the bead's leg lies on the mate's face that looks toward the bead, a little further out
+          // (kept as an alternative, tried only where the section sweep finds no bead with the nearest face)
+          if (hit && hit.pt && hit.n.dot(f.nM) < -0.9 && hit.pt.distanceTo(root) > 0.5) {
+            const h2 = ctx.nearestNormal(q.clone().addScaledVector(bis.lengthSq() > 1e-6 ? bis : f.nS, 0.5 * maxLegAll), partOf(ch, i), maxD + 0.5 * maxLegAll);
+            if (h2 && h2.part === hit.part && h2.n.dot(f.nM) > -0.9 && h2.n.dot(hit.n) < 0.7) alt = h2;
+          }
           if (hit) {
             nB = hit.n; bPart = hit.part;
             const dL = segFrame(ch, i, 'R').nM.dot(nB), dR = segFrame(ch, i, 'L').nM.dot(nB);
@@ -1875,7 +1919,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
             }
           }
         }
-        info.push({ f, nB, bPart, sPart: partOf(ch, i), dirs: legDirs(f, nB) });
+        info.push({ f, nB, bPart, sPart: partOf(ch, i), dirs: legDirs(f, nB), alt: alt ? { nB: alt.n, bPart: alt.part, dirs: legDirs(f, alt.n) } : null });
       }
     }
     if (info && ch.ext0 > 0 && info.length > 1) info[0] = info[1];
@@ -1896,8 +1940,10 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
     }
     if (!grooveLike && type !== 'plug' && !chain.virtual && !chain0.flare && ctx.castRay && ctx.nearestNormal) {
       // over-welded thin stock: a fillet leg well over the thinner member's thickness (e.g. 10 mm on 14ga) is only a note
-      const t = memberThickness(chain, ctx, maxD);
+      const lap = {}, t = memberThickness(chain, ctx, maxD, lap);
       if (t && maxLegAll > 1.5 * t + 0.3 && (!stats.thin || maxLegAll / t > stats.thin.leg / stats.thin.t)) stats.thin = { leg: maxLegAll, t };
+      // fillet along the edge of a lapped plate: AWS D1.1 max = the plate thickness (under 1/4in), thickness - 1/16in (1/4in and up)
+      else if (lap.t && !stats.thin) { const mx = lap.t < 6.3 ? lap.t : lap.t - 1.6; if (maxLegAll > mx + 0.1) stats.thin = { leg: maxLegAll, t: lap.t, lapMax: mx }; }
     }
     if (!chain0.flare && !chain.virtual && (type === 'groove' || type === 'fillet' || type === 'stitch' || type === 'tack') && !chain.butt) {
       // wrong weld type for the joint: a fillet on a flush butt/mitre seam, or a groove cap on a T/fillet joint
@@ -2220,6 +2266,32 @@ function buildPlug(chain, p, weld, ctx, mb, dims, errors, stats, dimOff, closedS
     // the hole is filled by another part (a tab through a slot cut too narrow for it): nothing to plug
     if (tot && other > 0.7 * tot) { errors.push('This hole is filled by another part (tab or pin through it) – weld that part to this one with a Fillet along where it comes out of the hole'); return; }
     if (tot && metal > 0.7 * tot) { errors.push('This loop is the outside edge of the part, not a hole – a plug/slot weld fills a closed hole; for an open notch, weld its sides with a Fillet'); return; }
+  }
+  // the part under the hole: a plug fills against the mating part, so check how much of the hole has metal right under the plate
+  // (a wrong-hand / mirrored mate puts its own hole there: the holes line up fully or in part)
+  if (ctx.castRay && ctx.isInside && !weld.flip && pts.every((q) => Math.abs(q.clone().sub(c).dot(axis)) < 0.2)) {
+    const ts = [];
+    for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 12))) {
+      const r = pts[i].clone().sub(c); r.addScaledVector(axis, -r.dot(axis));
+      if (r.lengthSq() < 1e-6) continue;
+      const q = pts[i].clone().addScaledVector(r.normalize(), 0.3).addScaledVector(axis, -0.05);
+      if (!ctx.isInside(q)) continue;
+      const t = ctx.castRay(q, axis.clone().negate(), 200);
+      if (t !== null && t > 0.05 && t < 100) ts.push(t + 0.05);
+    }
+    ts.sort((a, b) => a - b);
+    const tP = ts.length ? ts[ts.length >> 1] : null;
+    if (tP) {
+      let open = 0, tot = 0;
+      for (const f of [0, 0.3, 0.55, 0.8]) for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 12))) {
+        const q = c.clone().lerp(pts[i], f).addScaledVector(axis, -(tP + 0.15));
+        tot++; if (!ctx.isInside(q)) open++;
+        if (f === 0) break;
+      }
+      const fr = tot ? open / tot : 0;
+      if (fr > 0.85) { errors.push('Nothing under this hole to plug into: the part below has a hole here too (hole patterns don’t line up – wrong-hand or mirrored part?) or no part lies under it'); return; }
+      if (fr > 0.15) stats.plugOpen = Math.max(stats.plugOpen || 0, Math.round(fr * 100));
+    }
   }
   let depth = weld.autoDepth[chain.key];
   if (depth === undefined) {

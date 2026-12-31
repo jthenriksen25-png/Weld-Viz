@@ -1,3 +1,76 @@
+# Stress cycle 8 (2026-12-31): 10 new parts, 56 welds (mostly poorly modeled CAD)
+
+> **Status V2.8.0:** cycle 8 cases 56/56 (first run 38/56; 6 of the 18 misses were harness selector slips and 2 expectations were
+> wrong, so 46/56 real); full harness 467/467.
+
+Parts: `testdata/oem/cycle-2026-12-31/` (README table). Cases: `test/oem-weld/cases-c8.mjs`. New check: `exp.errRe` = the refusal must give
+the reason (regex on the error / toast text). Run: `npm run build` then `node test/oem-weld/run.mjs 75 76 77 78 79 80 81 82 83 84`.
+
+### Expected results (written before running)
+- 75 (F-65 modeled threads): rod threaded right into the plate welds all round like a plain rod (1 bead, ~50.3 mm, thread notch bridged),
+  3 tacks; rod with shank fillet / 4 degree stitches x 8 mm; weld nut with a modeled internal thread: hex fillet 83.1 mm, 3 tacks.
+- 76 (F-66 cylinder faces split in quarters / halves): the 4-arc pipe loop and the 2-arc bar loop weld as one closed loop (279.3 / 99.7 mm),
+  tacks and degree stitches spread round the whole loop, not per arc.
+- 77 (F-67 plant coordinates, 152 m from the origin): every weld as on a part at the origin: roots 200 mm (+y passes under the snipe),
+  tacks, gusset foot 75, gusset edge 85 and 100 with the base top as a Flat-face end, Between 2 faces 200, lap stitch, plug.
+- 78 (F-68 modeled bead bodies): an edge already covered by a modeled weld body is refused with a reason that says the weld is already
+  modeled (also when the bead body sits 0.1 mm into both parts); the -y root stops at the gusset (2 beads, 290.5); unmodeled gusset edges weld.
+- 79 (F-69 plug holes over a wrong-hand hole pattern): plug over solid base fills; plug right over a hole in the base is refused (reason
+  mentions the hole); plug half over a hole builds a bead with a warning about the hole under it; lap edge fillet / stitch normal.
+- 80 (W-53 hopper, compound-angle corners 1.5 mm open): corner seam from its two outer edges or via Between 2 faces = one 489.9 mm bead,
+  tacks; inside corner edge bridges the gap (gap note); bottom edges to the ring flange 197.9 each, 1-4 beads for all four.
+- 81 (F-45 harder, one-body box with 0.25 mm butt-corner gaps): inside corner edge welds to its own body across 0.25 mm (56.6), tacks;
+  outside flush slot groove cap 60; bottom loop 700 to the floor; inside bottom edge (concave, same body) 142.7.
+- 82 (W-35 harder, W-29): 20 mm fillets on the acute 70 deg and obtuse 110 deg sides with the multi-pass note; stitch; a spot weld
+  (plug on a lap edge) is refused; 3 mm on 14ga gets the over-welded note; tacks.
+- 83 (F-66 harder, saddle with split halves): saddle loop 193.2 mm as one bead, 4 tacks, 4 degree stitches, pitch stitches.
+- 84 (F-68 harder, ring bead modeled 0.1 mm into both parts): stub under the modeled ring refused with the reason; plain stub fillet 189.4, tacks.
+
+**First run:** 38/56. Behaved first time: modeled threads (75, F-65), split cylinder faces incl. the saddle (76e/f, 83), the whole bracket
+152 m from the origin (77, F-67: no precision trouble at that offset), plug over solid base, lap edges, hopper bottom edges, box bottom /
+inside bottom, skewed 20 mm fillets, spot-weld refusal, plain stubs.
+**Harness slips:** 76a-d pipe selector tolerance 0.1 mm (chord midpoints of the R44.45 loop are further in: 0.5); 81a/c the inside corner
+edge is already moved across the 0.25 mm gap at load (self-gap line on wall A's face, y 3.42), selector looked at y 3.67.
+**Expectations corrected:** 81b slot is 56.6 long (the box bottom is solid under it, not 60); 78f spaced tacks count per bead (the gusset
+splits the root into 2 beads: 6 tacks).
+**Harness fix (not a goalpost):** the gap check skips the end point of an open weld where a second part is also within reach (80d bottom
+end: the ring flange 0.5 mm away was taken as the mate).
+
+## C8-1 Weld already modeled as a bead body: unclear refusal (F-68; fixed V2.8.0)
+78a/e, 84a: "This edge is buried inside another part (overlapping bodies)". Fix (`buriedRanges` records the covering parts and the
+nearest-part "mates", `modeledWeldBody`): a covering body named like a weld, or lying wholly within max(12 mm, 2.5 legs) of the weld line
+(`ctx.partNear`), gives "A weld is already modeled here: X is a weld bead body covering this edge". A bead body sitting 0.1 mm into the
+parts was taken for the mate, so the mates are checked too.
+
+## C8-2 Plug over a hole in the mate (wrong-hand part): filled anyway, no warning (F-69; fixed V2.8.0)
+79b/c: the plug filled a hole that has a hole under it. Fix (`buildPlug`): plate thickness measured just outside the loop, then points
+across the hole just under the plate are tested for metal; > 85 % open = refusal ("Nothing under this hole to plug into ... wrong-hand or
+mirrored part?"), 15-85 % = info "about X% of the plug is over a hole in the part below".
+
+## C8-3 Hopper open corner from its two outer edges: two separate beads (W-53; fixed V2.8.0)
+80a/c: each outer corner edge found the other plate across the 1.5 mm gap on its own (joint kind "mate"), so `openCornerChain` (only for two
+"free" edges) never ran, and the end faces that look at each other are parallel (no meeting line). Fix (`jointPass`): two edges on two
+parts may also be "mate"/"gap"; `openCornerChain` uses the edges' OTHER (outer) faces when the facing faces are parallel.
+
+## C8-4 Between 2 faces on a slanted open corner ran 10 mm into the flange (W-53; fixed V2.8.0)
+80b: 501.7 mm (expected 489.9), 2.7 % inside the flange, 30 non-manifold edges. The seam span came from all face vertices projected on the
+slanted line (trapezoid corners far from the line project past the end), and the face's edge stayed within the 9 mm gap tolerance below
+z=0. Fix (`faceFaceChain` step 3): a face that has corners next to the line ends at those corners.
+
+## C8-5 Inside corner across a parallel gap: lower half of the bead did not reach the mate (W-53; fixed V2.8.0)
+80d: on one segment the nearest point of the mate was its END face (looking straight back across the gap), so the leg was aimed into the
+gap and the section sweep fell back to the ring builder (no gap bridging). Fix (segment info in `buildWeld`): a mate normal facing back
+along the welded face keeps the mate's face a little further out (the face the leg lies on) as an alternative, tried only where the
+sweep finds no bead (replacing it outright broke 13 old cases: in a T the floor also looks back at the stem's bottom face).
+
+## C8-6 Lap edge over-weld not flagged (82e; new rule V2.8.0)
+3 mm fillet along the edge of a 14ga (1.9 mm) lap: no note (1.5x + 0.3 rule). AWS D1.1 limits a fillet along the edge of a plate to the plate
+thickness (under 1/4in) or thickness - 1/16in. `memberThickness` now detects a lap (the edge's face lies on the mate) and the info line says
+"X leg is over the Y maximum along the edge of the Z lapped plate (AWS D1.1)".
+
+**Still open:** W-29 spot welds and W-46 hard-facing not supported; W-35 pass layering not drawn; F-67 checked only to 152 m (no recentring
+on load; exports keep the original coordinates).
+
 # Stress cycle 7 (2026-12-29): 10 new parts, 52 welds (mostly poorly modeled CAD)
 
 > **Status V2.7.0:** cycle 7 cases 52/52 (first run 31/52; 4 of the 21 misses were harness slips, so 35/52 real); full harness

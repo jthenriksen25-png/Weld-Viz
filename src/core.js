@@ -1357,7 +1357,26 @@ function snapPartPt(pt, pi) {
   const r = p.mesh.geometry.boundsTree.closestPointToPoint(pt, _tgt);
   return r ? r.point.clone() : null;
 }
-export const weldCtx = (closed = false) => ({ slice: slicePart, snap: snapToMetal, snapPart: snapPartPt, sNormal: faceNormalNear, isInside: tester.isInside, insideParts: (q) => tester.insideObjs(q).map((o) => S.parts.findIndex((p) => p.mesh === o)), castRay: tester.castRay, nearestNormal, sDist: (q, pi) => surfDist(q, pi, -1), bDist: (q, pi) => surfDist(q, null, pi), diag: S.diag, closed, dimOffset: Math.max(6, S.diag * 0.02) });
+// every vertex of part pi lies within R of the polyline pts (closed: last point joins the first)
+function partNear(pi, pts, closed, R) {
+  const p = S.parts[pi]; if (!p || !p.mesh) return false;
+  const a = p.mesh.geometry.attributes.position.array, n = a.length / 3, m = pts.length / 3, step = Math.max(1, Math.floor(n / 1500)), R2 = R * R;
+  const segs = closed ? m : m - 1;
+  for (let i = 0; i < n; i += step) {
+    const x = a[3 * i], y = a[3 * i + 1], z = a[3 * i + 2];
+    let best = Infinity;
+    for (let j = 0; j < segs && best > R2; j++) {
+      const k = (j + 1) % m, ax = pts[3 * j], ay = pts[3 * j + 1], az = pts[3 * j + 2];
+      const dx = pts[3 * k] - ax, dy = pts[3 * k + 1] - ay, dz = pts[3 * k + 2] - az, l2 = dx * dx + dy * dy + dz * dz;
+      const t = l2 > 1e-12 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / l2)) : 0;
+      const ex = ax + t * dx - x, ey = ay + t * dy - y, ez = az + t * dz - z;
+      best = Math.min(best, ex * ex + ey * ey + ez * ez);
+    }
+    if (best > R2) return false;
+  }
+  return true;
+}
+export const weldCtx = (closed = false) => ({ partName: (pi) => (S.parts[pi] ? S.parts[pi].name : ''), partNear, slice: slicePart, snap: snapToMetal, snapPart: snapPartPt, sNormal: faceNormalNear, isInside: tester.isInside, insideParts: (q) => tester.insideObjs(q).map((o) => S.parts.findIndex((p) => p.mesh === o)), castRay: tester.castRay, nearestNormal, sDist: (q, pi) => surfDist(q, pi, -1), bDist: (q, pi) => surfDist(q, null, pi), diag: S.diag, closed, dimOffset: Math.max(6, S.diag * 0.02) });
 
 export function disposeWeldObjects(w) {
   if (w.mesh) { weldGroup.remove(w.mesh); w.mesh.geometry.dispose(); w.mesh.material.dispose(); w.mesh = null; }
@@ -1438,7 +1457,9 @@ function jointPass(w, chains) {
   });
   // two free outer edges of an open (relieved) corner picked together: weld the corner between their end faces, like
   // Between 2 faces on those faces
-  if (chains.length === 2 && kinds.every((k) => k === 'free')) {
+  // (also when each edge alone found the other part across the opening: hopper / box corner left open, 1-15 mm, picked by both
+  // outer edges - two edges on two parts whose faces look at each other mean the corner between them)
+  if (chains.length === 2 && (kinds.every((k) => k === 'free') || (chains[0].part !== chains[1].part && kinds.every((k) => k === 'free' || k === 'gap' || k === 'mate')))) {
     try { const oc = openCornerChain(chains[0], chains[1]); if (oc) { out.chains = [oc]; out.changed = true; out.reasons = []; out.notes.push('open corner filled between the two edges'); } }
     catch (err) { console.warn('open corner', err); }
   }
@@ -1455,10 +1476,12 @@ function openCornerChain(a, b) {
   if (Math.abs(tan(a).dot(tan(b))) < 0.97) return null;
   const ma = mid(a), mb = mid(b), ta = tan(a), d = mb.p.clone().sub(ma.p); d.addScaledVector(ta, -d.dot(ta));
   if (d.length() < 0.3 || d.length() > 15) return null;
-  const faceOf = (c, m, toward) => {
+  const faceOf = (c, m, toward, other = false) => {
     const t = tan(c), nl = new THREE.Vector3(c.nL[3 * m.i], c.nL[3 * m.i + 1], c.nL[3 * m.i + 2]), nr = new THREE.Vector3(c.nR[3 * m.i], c.nR[3 * m.i + 1], c.nR[3 * m.i + 2]);
-    const dir = toward.clone().normalize(), [n, o] = nl.dot(dir) >= nr.dot(dir) ? [nl, nr] : [nr, nl];
+    const dir = toward.clone().normalize();
+    let [n, o] = nl.dot(dir) >= nr.dot(dir) ? [nl, nr] : [nr, nl];
     if (n.dot(dir) < 0.5) return null;
+    if (other) [n, o] = [o, n];
     const u = n.clone().cross(t).normalize(); if (u.dot(o) > 0) u.negate();
     const q = m.p.clone().addScaledVector(u, 0.4), part = S.parts[c.part];
     const idx = part.indexArr, pos = part.positions, nT = idx ? idx.length / 3 : pos.length / 9, tri = new THREE.Triangle(), cp = new THREE.Vector3(), tn = new THREE.Vector3();
@@ -1469,10 +1492,13 @@ function openCornerChain(a, b) {
       tri.getNormal(tn); if (tn.dot(n) < 0.98) continue;
       tri.closestPointToPoint(q, cp); const dd = cp.distanceTo(q); if (dd < bd) { bd = dd; best = k; }
     }
-    return best < 0 ? null : { tris: faceTrisOf(part, best), point: q.toArray() };
+    return best < 0 ? null : { tris: faceTrisOf(part, best), point: q.toArray(), n };
   };
-  const fa = faceOf(a, ma, d), fb = faceOf(b, mb, d.clone().negate());
+  let fa = faceOf(a, ma, d), fb = faceOf(b, mb, d.clone().negate());
   if (!fa || !fb) return null;
+  // the faces that look at each other are parallel (end faces of a corner left open along the mitre plane, hopper / box): no
+  // line where they meet - the corner is where the two OUTER faces (the edges' other faces) meet
+  if (fa.n.dot(fb.n) < -0.9) { fa = faceOf(a, ma, d, true); fb = faceOf(b, mb, d.clone().negate(), true); if (!fa || !fb) return null; }
   const r = faceFaceChain(fa.tris, fb.tris, a.part, { diag: S.diag, clickA: fa.point, clickB: fb.point });
   if (r.error || !r.chain) return null;
   r.chain.key = 'oc:' + a.key + '+' + b.key;
