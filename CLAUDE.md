@@ -418,6 +418,24 @@ refusal must give the reason). 38/56 raw (46/56 without harness slips / 2 correc
   thickness - 1/16in (AWS D1.1).
 - Harness: gap check skips the end point of an open weld where a second part is within reach (3-part corner).
 
+## V2.9.0 – stress cycle 9: internal faces, zero-thickness surfaces, etched text, open rolled seams (harness 531/531)
+Parts `testdata/oem/cycle-2027-01-01/` (85-94, 8 with CAD defects: open rolled seam 0.8 mm / tapered 0.3-1.2 mm (F-70 new), internal
+partition face left in one solid (F-71 new), sheet parts as zero-thickness surfaces / midsurfaces (F-72 new), flipped face (F-73 new, the
+reader heals it), etched part-number text 0.2 mm deep across a root (F-74 new), V prep modeled on the wrong side (F-75 new); plus curved strap
+plug / slot on a pipe (W-54 new), 25 mm multi-pass, hard-facing refusal, skip / staggered stitches, studs on a shell). Cases
+`test/oem-weld/cases-c9.mjs` (selectors find the part by NAME, `GN`). 41/64 before, 64/64 after. Issue log "Stress cycle 9".
+- **Internal partition face** (`src/repair.js internalFaces`, `readStep`): unnamed meshes of one named product that carry the same planar
+  face facing opposite ways are merged into one part, both copies of the face dropped (load toast).
+- **Zero-thickness surfaces** (`thickenSurfaces`, called in `installModel` for every format): an open sheet (boundary length^2 > 4 x area) is
+  thickened centred on the surface to 2 x the gap to the part it sits against (<4 mm) or 3 mm, mitred at folds; load toast + info line
+  (`sheetNote`, part field `thickened`).
+- **Between 2 faces on a split flat** (`samePlaneFaces`, facepair.js): coplanar connected faces of the same part are taken with the pick.
+- **Etched text / serrations** (`splitAtForeignNodes`): 4+ foreign split points each within 4 mm of the next are ignored (one click = whole edge).
+- **Open seam groove**: `dedupSeams` also merges two edges whose faces look toward each other across the gap; groove on a self-gap line uses
+  the edge as modeled (`ch.orig` from `markSelfGapEdges`, in `jointPass`) so the cap is centred on the slot.
+- **Wide opening**: groove opening searched up to 60 mm; wider than cap - 3 mm widens the cap to opening + 3 (`stats.capWidened`, info).
+- Still open: W-34 weld sequence numbers, W-46 hard-facing / W-29 spot not supported, surface thickness is a guess (no UI).
+
 ## Known leftovers / ideas
 - **OEM weld audit (2026-12-18): `docs/oem-weld-issues.md`** – 82 welds on the 13 `testdata/oem` parts, 52 as expected; 11 issues
   with causes and proposed fixes (gaps not bridged, Between 2 faces fails on curved faces, weld past the mate, ...). Harness:
@@ -481,4 +499,4 @@ Every push to `main` also uploads the html as a workflow artifact (Actions tab) 
 
 **Saving:** commit and push to `main` (or a branch + PR if JT asks). Update this file (current version, what changed, new known issues).
 
-**Current version:** V2.8.0. Older versions are not kept; use git history.
+**Current version:** V2.9.0. Older versions are not kept; use git history.

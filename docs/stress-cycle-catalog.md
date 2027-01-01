@@ -113,6 +113,12 @@ or multibody model exports them to STEP.
 | F-67 | Weldment exported in plant / site coordinates, far from the origin | Plant, building or machine-layout models keep global coordinates (hundreds of metres); single-precision meshes lose ~0.01-0.03 mm there | Bracket at x 152400, y 60960, z 3048 mm (500 ft / 200 ft / 10 ft) |
 | F-68 | Weld beads modeled as solid bodies in the customer CAD | Weldment "fillet bead" feature or weld bodies exported with the parts: the joint edge is buried in a bead body, sometimes overlapping the parts a little | 8 mm bead prism along a T root, 6 mm bead on a gusset foot 0.1 mm into both parts, ring bead round a pipe stub |
 | F-69 | Plug holes over a mate drilled for the wrong hand (mirrored hole pattern) | Left/right-hand parts mixed up or a mirrored copy: the mate has its own holes where the plug holes are, fully or partly | Lap with three 20 mm plug holes: one right over a base hole, one half over it, one over solid base |
+| F-70 | Rolled shell / cylinder with the longitudinal seam left open | A sheet-metal roll cannot close on itself in CAD: the shell keeps a 0.1-1.5 mm slot along its length (sometimes tapered) | 10in shell with a 0.8 mm slot standing on a base; 12in shell with the slot tapered 0.3 -> 1.2 mm |
+| F-71 | Internal partition face left inside one solid | Two bodies merged / combined with the shared face kept: one solid with an internal face (edges used by 3 faces); readers split it into unnamed pieces | Base plate split at x=-20 rebuilt as one shell with the internal face, stem root and lap plug over the line |
+| F-72 | Sheet part sent as a zero-thickness surface | Midsurface / FEA export or an IGES surface model: thicken never applied, the part has no volume and only open boundary edges | Gusset as one planar face; 3 mm angle clip as two midsurface faces 1.5 mm off the base and the upright |
+| F-73 | One face with flipped orientation in a solid | Bad translator / healed shell: a face's normal points into the body while the rest are correct | Stem with its weld-side face reversed; round bar with its cylinder face reversed |
+| F-74 | Laser-etched part marking modeled as shallow cuts | Part number / text engraved 0.1-0.3 mm into the face, crossing or next to the weld line: dozens of tiny edges along the joint | "WV-9042" 10 mm text cut 0.2 mm into the base across a stem root; "G2" on a gusset face 1 mm above its foot |
+| F-75 | Weld prep modeled on the wrong side (bevel mirrored) | The bevel feature was put on the far face: a single-V that should open up opens down, the top is a closed square butt | 1in butt with a 60 deg V cut from the underside (3 mm land on top) |
 
 ---
 
@@ -190,6 +196,7 @@ AISC detailing guides (weld access holes, copes), shop practice.
 | W-51 | Open-ended slot / notch at a plate edge (notch weld) | no closed loop; app refuses the plug with a clear message, the notch sides weld as a fillet |
 | W-52 | Knife plate / slotted tube end connection (plate through a slot in a pipe or HSS, 4 fillets along the slot) | slot often overcut past the plate; the weld stops where the plate ends |
 | W-53 | Hopper / transition with compound-angle corner seams (plates cut on the corner planes, outside corner open 1-2 mm) | corner welded from outside (open corner) or inside across the gap; dihedral is not 90 deg and varies with the slope |
+| W-54 | Plug / slot / lap fillet on a curved lap (saddle strap or clamp on a pipe) | hole loop is a saddle on the pipe surface; lap edges are arcs on the pipe |
 
 ---
 
@@ -198,7 +205,7 @@ AISC detailing guides (weld access holes, copes), shop practice.
 Which test parts already exercise each item. `x` = covered and in the harness (`test/oem-weld/cases.mjs`), `p` = partial.
 **Update this table at the end of every stress cycle** (add the new part numbers, add new IDs you invented).
 
-Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/oem/cycle-2026-12-19/` (cycle 2). c3-25..34 = `testdata/oem/cycle-2026-12-21/` (cycle 3). c4-35..44 = `testdata/oem/cycle-2026-12-23/` (cycle 4). c5-45..54 = `testdata/oem/cycle-2026-12-25/` (cycle 5). c6-55..64 = `testdata/oem/cycle-2026-12-27/` (cycle 6). c7-65..74 = `testdata/oem/cycle-2026-12-29/` (cycle 7). c8-75..84 = `testdata/oem/cycle-2026-12-31/` (cycle 8). Demo = built-in demo model. FT = `testdata/Failure Test.STEP` replica.
+Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/oem/cycle-2026-12-19/` (cycle 2). c3-25..34 = `testdata/oem/cycle-2026-12-21/` (cycle 3). c4-35..44 = `testdata/oem/cycle-2026-12-23/` (cycle 4). c5-45..54 = `testdata/oem/cycle-2026-12-25/` (cycle 5). c6-55..64 = `testdata/oem/cycle-2026-12-27/` (cycle 6). c7-65..74 = `testdata/oem/cycle-2026-12-29/` (cycle 7). c8-75..84 = `testdata/oem/cycle-2026-12-31/` (cycle 8). c9-85..94 = `testdata/oem/cycle-2027-01-01/` (cycle 9). Demo = built-in demo model. FT = `testdata/Failure Test.STEP` replica.
 
 ### Flaws
 | ID | Covered by | Status |
@@ -271,6 +278,12 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | F-67 | c8-77 (bracket 152 m from the origin: fillets, tacks, Flat-face end, Between 2 faces, plug) | x |
 | F-68 | c8-78 (bead prism, gusset bead 0.1 mm into both parts), c8-84 (ring bead): refused with "a weld is already modeled here", V2.8.0 | x |
 | F-69 | c8-79 (plug over a base hole refused; half over a hole: bead + warning, V2.8.0) | x |
+| F-70 | c9-85 (0.8 mm open seam: base loops, tacks, degree stitches, seam groove one / both edges), c9-94 (tapered 0.3 -> 1.2 mm) | x (V2.9.0: one cap, centred) |
+| F-71 | c9-86 (partition under the stem root, lap plug over it), c9-93 (with a flipped top face) | x (V2.9.0: pieces merged, face dropped) |
+| F-72 | c9-87 (surface gusset, midsurface clip), c9-93 (midsurface clip on a flipped top) | x (V2.9.0: thickened on load) |
+| F-73 | c9-89 (stem leg face, bar cylinder), c9-93 | x (reader heals the orientation) |
+| F-74 | c9-90 (text across a stem root, text on a gusset face) | x (V2.9.0: dense foreign nodes ignored) |
+| F-75 | c9-91e/f (V modeled underneath: top square cap, V filled from below) | x (V2.9.0: cap widened to the opening) |
 
 ### Weld features
 | ID | Covered by | Status |
@@ -302,12 +315,12 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | W-27 | demo slot, c3-31c | x |
 | W-28 | 09e | x (fills through the tab) |
 | W-29 | c8-82d (plug on a 14ga lap edge refused; spot welds themselves not modeled) | p (not supported, clear refusal) |
-| W-30 | c7-65 (3/8in studs welded all round as a fillet, tacks; stud welding itself not modeled), c8-75 (threaded rods / weld nut with modeled threads) | p |
+| W-30 | c7-65 (3/8in studs welded all round as a fillet, tacks; stud welding itself not modeled), c8-75 (threaded rods / weld nut with modeled threads), c9-94 (studs coped to a 12in shell: fillet, tacks, degree stitches) | p |
 | W-31 | c3-34c/d (flush 14ga flanges) | x |
 | W-32 | c7-72a/b ("Field weld" option: flag in the info line and the CSV schedule, V2.7.0) | x (no flag symbol on the model) |
 | W-33 | 01e, 02c2, 04e, 05d, 08f, 12e | x |
-| W-34 | - | uncovered |
-| W-35 | c6-63a-c (16 mm fillet on 1in T), c7-69a, c7-72c (pass-count note above 8 mm, V2.7.0), c8-82a/b (20 mm on a 70 / 110 deg skewed T) | p (single bead, no pass layering) |
+| W-34 | c9-92 (1 m stiffeners: chain, staggered and skip-fill stitch patterns) | p (no weld sequence numbers) |
+| W-35 | c6-63a-c (16 mm fillet on 1in T), c7-69a, c7-72c (pass-count note above 8 mm, V2.7.0), c8-82a/b (20 mm on a 70 / 110 deg skewed T), c9-91a-c (25 mm on a 60 / 120 deg lip) | p (single bead, no pass layering) |
 | W-36 | c4-44a-d (R20 access hole, splice welded through it) | x |
 | W-37 | 02 (snipe gussets), c5-45f/g (snipe clear of a bend), c5-46d | x |
 | W-38 | 02e, c5-46b (both sides + squared toe as one wrap) | x |
@@ -318,7 +331,7 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | W-43 | 01i, c2-23c (three sides, two clips) | x |
 | W-44 | demo lap plate, c2-19a/d (bowed lap, 14ga lap) | x |
 | W-45 | c3-34a/b (hex nut tacks, all around) | x |
-| W-46 | - | uncovered |
+| W-46 | c9-91d (weld on the free lip edge refused with the free-edge reason) | p (not supported, clear refusal) |
 | W-47 | demo full.py audit, c2-21d/e (3/16, 1 @ 3 in) | x (units UI not driven by the harness) |
 | W-48 | c3-34e/f/g (flush cap: groove, fillet refused, tacks) | x |
 | W-49 | c4-37c (rib across a 1.5 mm base seam) | x |
@@ -326,6 +339,7 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | W-51 | c5-54d/e (notch refused as a plug, sides welded as a fillet) | x (notch fill not supported) |
 | W-52 | c6-56 (knife plate in a slotted pipe) | x |
 | W-53 | c8-80 (hopper corner from both outer edges / Between 2 faces / inside across the gap, tacks, bottom to the ring flange; V2.8.0) | x |
+| W-54 | c9-88 (radial plug, slot, arc and side lap fillets, stitches, tacks on a curved strap) | x |
 
 ### Cycle history
 | Cycle | Date | Parts | Catalog items targeted | Invented (new IDs added) |
@@ -338,3 +352,4 @@ Parts 01-13 = `testdata/oem/` (first cycle, 2026-12-18). c2-14..24 = `testdata/o
 | 6 | 2026-12-27 | testdata/oem/cycle-2026-12-27 55-64 (10 parts, 54 cases; 8 with CAD / fit-up defects) | W-04/05/13/15/19/20/24/35, F-15/44 (10 uncovered/partial), F-02/04/12/23 harder | F-58 split-body export, F-59 copy mirrored about the wrong plane, F-60 untrimmed weldment members, F-61 high-low, W-52 knife plate in a slotted pipe |
 | 7 | 2026-12-29 | testdata/oem/cycle-2026-12-29 65-74 (10 parts, 52 cases; 8 with CAD defects) | W-13/23/24/25/30/32/35 (7 uncovered/partial), F-61/F-02 harder (pipe high-low, 0 -> 3 mm gap) | F-62 translator rounding noise, F-63 tab thicker than its slot, F-64 non-concentric bend radii |
 | 8 | 2026-12-31 | testdata/oem/cycle-2026-12-31 75-84 (10 parts, 56 cases; 8 with CAD defects) | W-29/30/35 (uncovered/partial), F-45/F-66 harder variants, F-62 type overlap on bead bodies | F-65 modeled threads, F-66 split cylinder faces, F-67 plant coordinates, F-68 modeled weld bodies, F-69 mirrored plug-hole pattern, W-53 hopper compound corners |
+| 9 | 2027-01-01 | testdata/oem/cycle-2027-01-01 85-94 (10 parts, 64 cases; 8 with CAD defects) | W-29/30/34/35/46 (uncovered/partial; catalog nearly exhausted), F-70 harder (tapered seam) | F-70 open rolled seam, F-71 internal partition face, F-72 zero-thickness surface, F-73 flipped face, F-74 etched marking, F-75 prep on the wrong side, W-54 curved-lap plug / slot |

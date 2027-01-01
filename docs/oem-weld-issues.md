@@ -1,3 +1,75 @@
+# Stress cycle 9 (2027-01-01): 10 new parts, 64 welds (mostly poorly modeled CAD)
+
+> **Status V2.9.0:** cycle 9 cases 64/64 (first run 41/64; 2 misses were harness selector slips and 6 were the 0-thickness surface
+> selectors, rewritten for the thickened sheet); full harness 531/531.
+
+Parts: `testdata/oem/cycle-2027-01-01/` (README table). Cases: `test/oem-weld/cases-c9.mjs`. Selectors name the part by a regex on its
+name (`GN`) so a part split on load does not shift them. Run: `npm run build` then `node test/oem-weld/run.mjs 85 86 87 88 89 90 91 92 93 94`.
+
+### Expected results (written before running)
+- 85 (F-70 rolled shell, longitudinal seam left 0.8 mm open): base loop open by the slot welds as one bead 857.2 (inside 817.3), 4 tacks,
+  6 degree stitches; the seam as a groove = ONE cap 300 long whether one or both seam edges are picked, centred on the opening.
+- 86 (F-71 internal partition face in the base): the base loads as ONE part; stem roots over the partition line 200 (and 2 x 95.2 round
+  the gusset), tacks, gusset foot 80, Between 2 faces with the base top picked on one side of the partition = 200, lap edge 80, plug.
+- 87 (F-72 zero-thickness surfaces): the surface gusset and the midsurface clip weld like sheet parts (gusset foot 80 both sides, edge to
+  the upright 100, tacks; clip foot / leg across the 1.5 mm midsurface offset).
+- 88 (W-54 curved strap on a pipe, clean): radial plug hole and slot in the curved lap fill; strap top arc 176.2 (stitches, tacks), side
+  edge 80, pipe base loop 528.7.
+- 89 (F-73 one face flipped): stem root with the flipped leg face 200, -y root 2 beads, stitches, tacks, bar with flipped cylinder 79.8,
+  Between 2 faces on the flipped face 200, gusset foot 80.
+- 90 (F-74 etched part marking, 0.2 mm text cut into the base across the stem root, "G2" on the gusset): ONE click on the stem root takes
+  the whole 200 mm edge, one bead; tacks, stitches, gusset foot 80, Between 2 faces 200.
+- 91 (W-35 harder, W-46, F-75): 25 mm fillets on the 60 / 120 deg sides with the multi-pass note; stitch; hard-facing the free lip edge is
+  refused with the free-edge reason; butt with the V modeled underneath: top square butt cap 100 centred on the seam; groove picked on the
+  underside bevel edge fills the V and is centred on it.
+- 92 (W-34 skip welding, clean): full fillet 1000, stitch 50 @ 150 (7-8), skip-fill pass 50 @ 100 starting 50 in (9-10), staggered both
+  sides (13-16), 8 tacks, chain stitch on all four roots (20-24).
+- 93 (F-71 + F-73 + F-72 combined): base loads as one part; stem roots across the partition / flipped top 200, tacks, stitch; midsurface
+  clip foot edges; Between 2 faces on the flipped top 200.
+- 94 (W-30 harder, F-70 harder): stud coped to the 12in shell all round 29.9, tacks, degree stitches; shell base loop open 0.3 mm 1017.3,
+  degree stitches; tapered open seam 0.3 -> 1.2 mm, both edges = one cap 300.
+
+**First run:** 41/64. Behaved first time: curved strap plug / slot / lap fillets (88, W-54), flipped faces on edges (89: the STEP reader
+already heals face orientation), 25 mm multi-pass, hard-facing refusal, skip / staggered / chain stitches (92), studs on a curved shell.
+**Harness slips:** 89b/90f root selector min length 100 dropped the 55 mm piece beyond the gusset (now 40).
+**Selectors rewritten (not goalposts):** 87a-f, 93d/e named the midsurface edges; the app now thickens the sheet, so they name the edges
+of the 3 mm sheet (leg edge 61.5 = 60 + half the thickness at the mitred corner; foot side 41.5).
+
+## C9-1 Internal partition face: base loaded as 2 parts "Part 1/2" (F-71; fixed V2.9.0)
+86a-g, 93a-f: the STEP reader gives one unnamed mesh per piece, each carrying the internal face; welds across the line stopped, Between 2
+faces only took half the plate, stems on it built nothing (93). Fix (`readStep` + `repair.js internalFaces`): unnamed meshes of one named
+product that carry the same planar face facing opposite ways are merged into one part and both copies of that face dropped (load toast).
+
+## C9-2 Zero-thickness surface parts: no edges, nothing to weld (F-72; fixed V2.9.0)
+87a-f, 93d/e: a surface has only open boundary edges, which the edge finder skips (0 edges on the gusset). Fix (`repair.js
+thickenSurfaces`, in `installModel`): an open sheet (boundary long against its area) is thickened, centred on the surface, to twice the gap
+to the part it sits against (midsurface export) or 3 mm; mitred at folds, side walls on the boundary. Load toast and info line "X has no
+thickness in the CAD (surface only): welded as a 3 mm sheet".
+
+## C9-3 Between 2 faces on a flat face split into coplanar pieces took one piece (F-71/F-41; fixed V2.9.0)
+86e, 89g, 90e, 93f: 80 / 100 of 200. Fix (`samePlaneFaces`, facepair.js; `onFacePick`): coplanar faces of the same part, facing the same
+way and connected to the picked face, are taken with it (like `sameCylinderFaces` for split cylinders).
+
+## C9-4 Etched part marking split the stem root into 33 pieces (F-74; fixed V2.9.0)
+90a: one click gave 121.9 of 200. The letters' edge ends on the base were taken as foreign nodes and split the stem's edge. Fix
+(`splitAtForeignNodes`): a run of 4+ split points each within 4 mm of the next is dropped (text, knurl, serrations), real joint ends
+(gusset 9.5 mm, tabs) stay.
+
+## C9-5 Open seam groove: two caps, cap not centred (F-70; fixed V2.9.0)
+85e/94e: both seam edges gave two caps (600 mm): the faces look 90 deg apart, so `dedupSeams` kept both. 85f: cap 1.15 mm off the
+opening: the edge had become a self-gap weld line at load (root moved across the slot), which the groove skips for centring. Fix: `dedupSeams`
+also merges two edges whose faces look toward each other across the gap (a back weld looks away); `jointPass` gives a groove the edge as
+modeled (`ch.orig`, kept by `markSelfGapEdges`).
+
+## C9-6 Groove picked on a 26 mm wide V (prep on the underside): cap lay on the bevel edge (F-75; fixed V2.9.0)
+91f: the opening was wider than the 10 mm default cap, so it was never measured. Fix: the opening is looked for up to 60 mm; an opening
+wider than the cap - 3 mm widens the cap to opening + 3 mm (1.5 mm over each toe), info "(widened to X to cover it)", then fills the V.
+Harness: spike reference size includes the widened cap.
+
+### Still open
+- W-34: no weld sequence / order numbers (only the skip-fill and staggered patterns); W-46 hard-facing and W-29 spot welds not supported.
+- F-72: the thickness of a surface part is guessed (2 x gap, else 3 mm); no UI to set it.
+
 # Stress cycle 8 (2026-12-31): 10 new parts, 56 welds (mostly poorly modeled CAD)
 
 > **Status V2.8.0:** cycle 8 cases 56/56 (first run 38/56; 6 of the 18 misses were harness selector slips and 2 expectations were

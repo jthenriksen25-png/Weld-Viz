@@ -8,10 +8,11 @@ import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { Line2 } from 'three/examples/jsm/lines/Line2.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
+import { internalFaces, thickenSurfaces } from './repair.js';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 import { extractEdges, splitAtForeignNodes, buildWeld, makeTester, defaultParams, TYPE_DEFAULTS } from './engine.js';
 import { S, THEMES, hooks, clone, weldColor } from './state.js';
-import { faceFaceChain, sameCylinderFaces } from './facepair.js';
+import { faceFaceChain, sameCylinderFaces, samePlaneFaces } from './facepair.js';
 import { intersectionChains } from './intersect.js';
 import { findJoint, makeCaster, explainFree } from './joint.js';
 import { finalizeChain, mergeChains, getReversed, projectToPath, solvePlaneS, solvePlaneExt, sampleAt as sampleAtPublic } from './engine.js';
@@ -177,6 +178,7 @@ const hexFromLinear = (c) => '#' + new THREE.Color().setRGB(c[0], c[1], c[2], TH
 
 async function readStep(buf) {
   const occt = await getOcct();
+  S.loadNotes = [];
   const q = QUALITY[S.settings.quality] || QUALITY.normal;
   await sleep(10);
   const res = occt.ReadStepFile(new Uint8Array(buf), {
@@ -201,18 +203,28 @@ async function readStep(buf) {
   const merged = [], remap = new Map();
   const walk = (n) => {
     const ms = n.meshes || [];
-    if (ms.length > 1 && n.name && ms.every((i) => !res.meshes[i].name && (res.meshes[i].brep_faces || []).length <= 1)) {
+    const unnamed = ms.length > 1 && n.name && ms.every((i) => !res.meshes[i].name);
+    // ...and one solid split by an internal partition face (two bodies merged, shared face left inside, F-71) arrives as one
+    // unnamed mesh per piece, each carrying that face: drop both copies and merge the pieces into one part
+    const inner = unnamed && !ms.every((i) => (res.meshes[i].brep_faces || []).length <= 1) ? internalFaces(ms.map((i) => defs[i])) : [];
+    if (unnamed && (inner.length || ms.every((i) => (res.meshes[i].brep_faces || []).length <= 1))) {
       const g = ms.map((i) => defs[i]); let nv = 0, nf = 0;
+      const drop = new Set(inner.map(([m, f]) => m + ':' + f));
       const pos = new Float32Array(g.reduce((a, d) => a + d.positions.length, 0)), nor = g.every((d) => d.normals) ? new Float32Array(pos.length) : null;
-      const idx = new Uint32Array(g.reduce((a, d) => a + d.index.length, 0)), fid = new Int32Array(idx.length / 3);
-      let pi = 0, ii = 0, ti = 0;
-      for (const d of g) {
+      const I = [], FI = [];
+      let pi = 0;
+      g.forEach((d, gi) => {
         pos.set(d.positions, pi); if (nor) nor.set(d.normals, pi);
-        for (let k = 0; k < d.index.length; k++) idx[ii + k] = d.index[k] + nv;
-        let mx = -1; for (let k = 0; k < d.faceIds.length; k++) { fid[ti + k] = d.faceIds[k] < 0 ? -1 : d.faceIds[k] + nf; mx = Math.max(mx, d.faceIds[k]); }
-        nv += d.positions.length / 3; nf += mx + 1; pi += d.positions.length; ii += d.index.length; ti += d.faceIds.length;
-      }
-      merged.push({ ...g[0], name: n.name, positions: pos, normals: nor, index: idx, faceIds: fid });
+        let mx = -1;
+        for (let t = 0; t < d.index.length / 3; t++) {
+          const f = d.faceIds[t]; mx = Math.max(mx, f);
+          if (f >= 0 && drop.has(gi + ':' + f)) continue;
+          I.push(d.index[3 * t] + nv, d.index[3 * t + 1] + nv, d.index[3 * t + 2] + nv); FI.push(f < 0 ? -1 : f + nf);
+        }
+        nv += d.positions.length / 3; nf += mx + 1; pi += d.positions.length;
+      });
+      merged.push({ ...g[0], name: n.name, positions: pos, normals: nor, index: new Uint32Array(I), faceIds: new Int32Array(FI) });
+      if (inner.length) S.loadNotes.push(`${n.name}: internal face inside the solid removed (pieces merged into one part)`);
       ms.forEach((i) => remap.set(i, merged.length - 1));
     } else ms.forEach((i) => { if (!remap.has(i)) { merged.push(defs[i]); remap.set(i, merged.length - 1); } });
     (n.children || []).forEach(walk);
@@ -366,22 +378,28 @@ export async function installModel({ defs, tree }, name) {
   clearModel();
   S.fileName = name;
   const up = S.settings.importUp === 'Z';
-  defs.forEach((d, i) => {
-    const s = d.scale || 1;
-    const p = d.positions, n = d.normals;
+  const notes = [...(S.loadNotes || [])]; S.loadNotes = [];
+  defs.forEach((d) => {
+    const s = d.scale || 1, p = d.positions, n = d.normals;
     if (up || s !== 1) {
       for (let k = 0; k < p.length; k += 3) {
         const x = p[k] * s, y = p[k + 1] * s, z = p[k + 2] * s;
         if (up) { p[k] = x; p[k + 1] = z; p[k + 2] = -y; } else { p[k] = x; p[k + 1] = y; p[k + 2] = z; }
       }
       if (up && n) for (let k = 0; k < n.length; k += 3) { const y = n[k + 1], z = n[k + 2]; n[k + 1] = z; n[k + 2] = -y; }
+      d.scale = 1;
     }
+  });
+  notes.push(...thickenSurfaces(defs));
+  defs.forEach((d, i) => {
     addPart(d, i);
   });
   S.tree = tree && tree.children.length + tree.parts.length ? tree : { name: name, parts: [], children: [], flat: true };
   const box = modelBox();
   S.diag = Math.max(box.getSize(new THREE.Vector3()).length(), 1);
   await detectEdges();
+  S.loadInfo = notes;
+  if (notes.length) notify(notes.join(' · '));
   setView('iso');
   applyAppearance();
   hooks.idle();
@@ -403,7 +421,7 @@ function addPart(d, i) {
   edgeLines.frustumCulled = false;
   partGroup.add(edgeLines);
   S.parts.push({
-    index: i, name: d.name, origColor: d.color, colorOverride: null, visible: true,
+    index: i, name: d.name, thickened: d.thickened || 0, origColor: d.color, colorOverride: null, visible: true,
     mesh, edgeLines, positions: d.positions, indexArr: d.index, faceIds: d.faceIds, chains: [], segPos: null, segChain: null, chainSegStart: [],
   });
 }
@@ -618,6 +636,7 @@ function markSelfGapEdges(chains, part) {
         const sg = keep[j].seg, mn = keep[j].n;
         nA2.set([A[3 * sg], A[3 * sg + 1], A[3 * sg + 2]], 3 * j); nB2.set([-mn.x, -mn.y, -mn.z], 3 * j);
       }
+      ch.orig = Object.assign({}, ch); // the edge as modeled: a groove cap goes over the opening, centred between both edges
       ch.gapPts = ch.pts; ch.pts = pts; ch.n = n; ch.segN = n - 1;
       if (m === 'L') { ch.nL = nB2; ch.nR = nA2; } else { ch.nR = nB2; ch.nL = nA2; }
       ch.virtual = true; ch.selfGap = true; ch.mate = m;
@@ -971,7 +990,9 @@ function onFacePick(e) {
     const fid = part.faceIds, f0 = fid[hf.bt], idx = part.indexArr, pos = part.positions, nT = idx ? idx.length / 3 : pos.length / 9, by = new Map();
     for (let t = 0; t < nT; t++) { const f = fid[t]; if (f < 0 || f === f0) continue; let a = by.get(f); if (!a) by.set(f, a = []);
       for (let k = 0; k < 3; k++) { const i = idx ? idx[3 * t + k] : 3 * t + k; a.push(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]); } }
-    const extra = sameCylinderFaces(tris, [...by.values()]);
+    let extra = sameCylinderFaces(tris, [...by.values()]);
+    // a flat face split into coplanar pieces (internal partition face, split line): take the whole flat
+    if (!extra.length) extra = samePlaneFaces(tris, [...by.values()], Math.max(1e-3, S.diag * 1e-6));
     if (extra.length) tris = tris.concat(...extra.map((a) => Array.from(a)));
   }
   if (fp.step === 1) { fp.step = 2; fp.a = { part: pi, tris, point: hf.point.toArray() }; showFaceHi(tris); hooks.hint(); return; }
@@ -1436,6 +1457,8 @@ function jointEnv(w) {
 }
 function jointPass(w, chains) {
   const out = { chains, changed: false, notes: [], reasons: [] };
+  // groove on an edge that looks across a small gap at its own body (open rolled seam, F-70): cap the opening as modeled
+  if (w.type === 'groove' && chains.some((c) => c.selfGap && c.orig)) { out.chains = chains.map((c) => (c.selfGap && c.orig ? c.orig : c)); out.changed = true; return out; }
   if (w.type === 'plug' || w.type === 'groove') return out;
   const ctx = weldCtx(), env = jointEnv(w);
   if (S.settings.jointFinder === false) {
