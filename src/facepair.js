@@ -305,6 +305,24 @@ export function sameCylinderFaces(tris, others) {
     for (let i = 0; i < o.length; i += 3) if (Math.abs(off([o[i], o[i + 1], o[i + 2]]) - r) > tol) return false;
     return Math.abs(dot(axisOf(E), ax)) > 0.98; });
 }
+// a flat face split by an internal partition / split line into coplanar pieces of one part (F-71, F-41): the pieces that lie in
+// the same plane, face the same way and connect to the picked face (share a vertex, in a chain) are taken with it
+export function samePlaneFaces(tris, others, tol = 1e-3) {
+  const D = triData(tris);
+  if (D.tris.length < 1 || isCurved(D)) return [];
+  const n = D.tris[0].n, d0 = dot(D.tris[0].a, n);
+  if (D.tris.some((t) => dot(t.n, n) < 0.9999)) return [];
+  const key = (i, a) => Math.round(a[i] / 1e-3) + ',' + Math.round(a[i + 1] / 1e-3) + ',' + Math.round(a[i + 2] / 1e-3);
+  const cand = others.filter((o) => { if (o.length < 9) return false; const E = triData(o); if (E.tris.some((t) => dot(t.n, n) < 0.9999)) return false;
+    for (let i = 0; i < o.length; i += 3) if (Math.abs(dot([o[i], o[i + 1], o[i + 2]], n) - d0) > tol) return false; return true; });
+  const have = new Set(); for (let i = 0; i < tris.length; i += 3) have.add(key(i, tris));
+  const out = []; let grew = true;
+  while (grew) { grew = false;
+    for (let c = 0; c < cand.length; c++) { const o = cand[c]; if (!o) continue; let hit = false;
+      for (let i = 0; i < o.length && !hit; i += 3) if (have.has(key(i, o))) hit = true;
+      if (hit) { out.push(o); cand[c] = null; for (let i = 0; i < o.length; i += 3) have.add(key(i, o)); grew = true; } } }
+  return out;
+}
 function flareSeam(A, B, partA, gapTol, opts) {
   const cA = isCurved(A), cB = isCurved(B);
   const ax = axisOf(cA ? A : B);

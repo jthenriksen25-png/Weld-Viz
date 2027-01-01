@@ -39,7 +39,7 @@ T.build = () => {
   // a weld stopped at a picked flat face runs straight on past the edge end (run-out): measure from the extended line
   const runOut = (w.params.startPlane || w.params.endPlane) ? 40 : 0;
   const ptsX = (ch) => { const P = pts(ch); if (!runOut || ch.closed || P.length < 2) return P; const ext = (a, b) => { const d = [a[0]-b[0], a[1]-b[1], a[2]-b[2]], l = Math.hypot(...d) || 1; return [a[0]+d[0]/l*runOut, a[1]+d[1]/l*runOut, a[2]+d[2]/l*runOut]; }; return [ext(P[0], P[1]), ...P, ext(P[P.length-1], P[P.length-2])]; };
-  const ctx = c.weldCtx(); const maxLeg = Math.max((w.stats && w.stats.legMax) || 0, (w.stats && w.stats.legUsed) || 0, w.params.leg1 || 0, w.params.equal ? 0 : (w.params.leg2 || 0), w.params.width || 0, 3);
+  const ctx = c.weldCtx(); const maxLeg = Math.max((w.stats && w.stats.legMax) || 0, (w.stats && w.stats.legUsed) || 0, w.params.leg1 || 0, w.params.equal ? 0 : (w.params.leg2 || 0), w.params.width || 0, (w.stats && w.stats.capWidened) || 0, 3);
   let spike = 0, deep = 0, far = 0; const step = Math.max(1, Math.floor(nV / 4000));
   const used = new Uint8Array(nV); if (idx) for (const i of idx) used[i] = 1; else used.fill(1);
   let sampled = 0;

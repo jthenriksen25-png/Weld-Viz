@@ -1656,7 +1656,16 @@ function dedupSeams(paths, reach) {
     let sg = 0; for (let k = 0; k < 8; k++) { const sm = sampleAt(c, (c.length * (k + 0.5)) / 8); sg += Math.sign(lk(sm).dot(sm.p.clone().sub(cen))); }
     return Math.sign(sg);
   };
-  const same = (o, c) => (o.closed && c.closed ? (look(o, c) > -0.3 || (outward(o) === outward(c) && outward(o) !== 0)) : look(o, c) > 0.5) && near(o, c) && near(c, o);
+  // two edges of one opening (square butt / open seam): their faces look toward each other across the gap (a cap and a back
+  // weld on the same plate look away from each other)
+  const facing = (o, c) => {
+    const sc = sampleAt(c, c.length / 2); let best = null, bd = Infinity;
+    for (let k = 0; k <= 40; k++) { const so = sampleAt(o, Math.min(o.length - 1e-6, (o.length * k) / 40)), d = so.p.distanceTo(sc.p); if (d < bd) { bd = d; best = so; } }
+    if (bd < 1e-3) return false;
+    const d = best.p.clone().sub(sc.p).normalize();
+    return lk(sc).dot(d) > 0.3 && lk(best).dot(d) < -0.3 && lk(sc).dot(lk(best)) > -0.2;
+  };
+  const same = (o, c) => (o.closed && c.closed ? (look(o, c) > -0.3 || (outward(o) === outward(c) && outward(o) !== 0)) : look(o, c) > 0.5 || facing(o, c)) && near(o, c) && near(c, o);
   for (const c of paths) if (!out.some((o) => same(o, c))) out.push(c);
   return out;
 }
@@ -1729,7 +1738,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
     const jk0 = type === 'tack' && !chain0.flare && !chain.virtual && !chain.butt ? jointKind(chain, ctx, maxD) : null;
     const buttTack = weld._tackKind ? weld._tackKind === 'cap' && !chain.virtual && !chain0.flare : !!(jk0 && jk0.butt >= 0.35);
     const grooveLike = (type === 'groove' && !bev) || buttTack || (!!chain.butt && (type === 'stitch' || type === 'tack'));
-    const gW = p.width ?? 2 * maxLegAll, gH = p.height ?? Math.max(0.8, 0.25 * maxLegAll);
+    let gW = p.width ?? 2 * maxLegAll; const gH = p.height ?? Math.max(0.8, 0.25 * maxLegAll);
     const skey = (grooveLike ? 'g:' : 'f:') + chain.key;
     let sideAbs = weld.sides[skey];
     if (chain.mate) sideAbs = chain.mate;
@@ -1753,7 +1762,7 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
             const nM = m === 'L' ? sm.nl : sm.nr, nS = m === 'L' ? sm.nr : sm.nl;
             if (grooveLike) {
               // the cap sits on the face that looks across the root opening / V-prep to the other part (not on the bevel)
-              if (type === 'groove' && ctx.castRay && acrossGap(sm.p, nM, nS, ctx, 1.5 * gW + 5) !== null) score[m] += 3;
+              if (type === 'groove' && ctx.castRay && acrossGap(sm.p, nM, nS, ctx, Math.max(1.5 * gW + 5, 60)) !== null) score[m] += 3;
               if (!ctx.isInside(sm.p.clone().addScaledVector(nM, eps))) score[m] += 2;
               if (ctx.isInside(sm.p.clone().addScaledVector(nS, eps))) score[m] += 1;
               score[m] += 0.1 * nM.y;
@@ -1968,11 +1977,15 @@ export function buildWeld(weld, chainsIn, ctx = {}) {
       const gs = [];
       for (const fr of [0.25, 0.5, 0.75]) {
         const sm = sampleAt(ch, ch.length * fr), f = segFrame(ch, sm.seg, mating);
-        gs.push(acrossGap(sm.p, f.nM, f.nS, ctx, 1.5 * gW + 5) || 0);
+        gs.push(acrossGap(sm.p, f.nM, f.nS, ctx, Math.max(1.5 * gW + 5, 60)) || 0);
       }
       gs.sort((x, y) => x - y);
       const g = gs.length ? gs[gs.length >> 1] : 0;
-      if (g > 0.2 && g < 1.5 * gW) { gOff = g / 2; stats.opening = g; }
+      if (g > 0.2 && g < Math.max(1.5 * gW, 60)) {
+        // an opening as wide as the cap (wide V / bevel seen from its open side): the cap covers it plus 1.5 mm on each toe
+        if (g > gW - 3) { gW = g + 3; stats.capWidened = gW; }
+        gOff = g / 2; stats.opening = g;
+      }
     }
     // the groove fills the opening below the cap (V / bevel / J prep, root opening), not only a cap on top (W-15, W-20)
     let gProf = null;
@@ -2486,6 +2499,21 @@ export function splitAtForeignNodes(chainsPerPart, tol = 0.05) {
       }
       if (!splits.length) { out.push(c); continue; }
       splits.sort((a, b) => a.i - b.i || a.t - b.t);
+      // a dense run of foreign nodes (etched part marking / text cut 0.2 mm into the mate, knurl, serrations: F-74) is not a set of
+      // real joint boundaries: 4+ split points each within 4 mm of the next are dropped, so one click still takes the whole edge
+      if (splits.length >= 4) {
+        const cum = [0]; for (let i = 0; i < c.segN; i++) cum.push(cum[i] + Math.hypot(c.pts[3 * i + 3] - c.pts[3 * i], c.pts[3 * i + 4] - c.pts[3 * i + 1], c.pts[3 * i + 5] - c.pts[3 * i + 2]));
+        const at = (sp) => cum[sp.i] + sp.t * (cum[sp.i + 1] - cum[sp.i]);
+        const keep = splits.map(() => true);
+        for (let a = 0; a < splits.length;) {
+          let b = a; while (b + 1 < splits.length && at(splits[b + 1]) - at(splits[b]) < 4) b++;
+          if (b - a + 1 >= 4) for (let k = a; k <= b; k++) keep[k] = false;
+          a = b + 1;
+        }
+        const kept = splits.filter((_, k) => keep[k]);
+        if (!kept.length) { out.push(c); continue; }
+        splits.length = 0; splits.push(...kept);
+      }
       let pts = [c.pts[0], c.pts[1], c.pts[2]], nl = [], nr = [], si = 0;
       const flush = () => {
         if (pts.length >= 6) {
